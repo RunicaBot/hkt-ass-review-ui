@@ -1,0 +1,11 @@
+{
+  "id": "sample-show",
+  "title": "Sample HKT48 show",
+  "ass": "sample.en.ass",
+  "members": [
+    { "name": "Kokoha Eguchi", "ja": "江口心々華" },
+    { "name": "Kokoha Fujino", "ja": "藤野心葉" },
+    { "name": "Yuka Akiyoshi", "ja": "秋吉優花" },
+    { "name": "Yuka Eura", "ja": "江浦優香" }
+  ]
+}

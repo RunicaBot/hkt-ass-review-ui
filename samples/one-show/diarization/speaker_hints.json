@@ -1,0 +1,26 @@
+[
+  {
+    "start": "0:00:01.00",
+    "end": "0:00:03.20",
+    "segment": "1",
+    "current_tag": "Kokoha Eguchi",
+    "ja_text": "こんにちは",
+    "hint_name": "Kokoha Fujino",
+    "confidence": "medium",
+    "top_cos": 0.81,
+    "margin": 0.04,
+    "runner_up": "Kokoha Eguchi"
+  },
+  {
+    "start": "0:00:08.00",
+    "end": "0:00:10.00",
+    "segment": "2",
+    "current_tag": "Yuka Akiyoshi",
+    "ja_text": "左だよ",
+    "hint_name": "Yuka Akiyoshi",
+    "confidence": "high",
+    "top_cos": 0.93,
+    "margin": 0.22,
+    "runner_up": "Yuka Eura"
+  }
+]

@@ -1,0 +1,278 @@
+# HKT ASS Review UI
+
+Local C# app for **one HKT48 show**. The reviewer loads a LOD video and an English ASS, plays with speed control, seeks from a cue list that shows speaker Name, and records edits. Hints from the diarizer are optional.
+
+The app writes sibling patch files. The ASS file stays byte-for-byte unchanged. Subtitleist merges the subtitle patch onto a working copy, then runs `check_cues` and restitch. Those steps belong to Subtitleist, not this UI.
+
+## Plan
+
+1. **This change** — this spec, the README, a buildable .NET 10 skeleton, and a sample feedback pack. No player and no editor.
+2. **Read path** — parse `show.json`, ASS Dialogue, and speaker hints. Fold an existing subtitle patch in memory for display. Tests use `samples/one-show`. Still no window.
+3. **Write path** — append `review_decisions.jsonl` and `review/speaker_decisions.jsonl`.
+4. **Shell** — Avalonia window, LibVLC transport, cue list, click-to-seek, speed, Name on every row.
+5. **Edits** — retime, merge, split, delete, set text, set speaker, insert, wired to the subtitle patch.
+6. **Hints** — confidence colors, speaker picker, dual-write into both logs, distinct Kokoha and Yuka pairs.
+7. **Later** — read-only HKT Loremaster glossary hints. Optional local web host over the same Domain and IO projects.
+
+## v1
+
+- One show at a time. The show directory is an unpacked feedback pack from the bots.
+- Video comes from local storage. The pack does not need to contain the LOD file.
+- Playback speed steps: 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×.
+- Cue list click seeks to that cue's displayed start.
+- Every cue row shows Name. Players hide Name; this list does not.
+- Edits: retime, merge, split, delete, set text, set speaker, insert.
+- Optional diarizer hints, joined on Start.
+- Speaker picker: `show.json` members, `Guest:<name>`, Crowd, All, Unknown.
+- Kokoha pair and Yuka pair stay distinct.
+- Subtitle decisions append to `<show>/review_decisions.jsonl`.
+- Speaker decisions append to `<show>/review/speaker_decisions.jsonl`.
+
+## Out of v1
+
+- Rewriting the ASS, or any export that replaces it.
+- A silent audio/video offset. The video clock and the ASS clock are the same LOD timeline.
+- Subtitleist `check_cues` and restitch.
+- HKT Loremaster, including any write into lore or glossary files.
+- Multi-show library, waveform, keyboard-only editing, and burned-in subtitles on the video surface.
+- Downloading feedback packs. The reviewer points at a folder they already have.
+
+## Stack
+
+| Piece | Choice |
+| --- | --- |
+| Language | C# |
+| SDK / TFM | .NET 10 (`net10.0`) |
+| UI | Avalonia 11.3 or newer |
+| Video | LibVLCSharp.Avalonia 3.10.x |
+| JSON | `System.Text.Json`, snake_case property names, string enums |
+| Solution | `HktReview.Domain`, `HktReview.IO`, `HktReview.App` |
+
+Avalonia plus LibVLC is the v1 host because one desktop process can open a local video, seek on the file's own clock, and append patch files next to the pack. WPF and WinUI stay out of v1 because they are Windows-only. A browser player would still need a local host to write the patches; that host can be added later on top of Domain and IO without a second copy of the file contracts.
+
+LibVLC on Linux uses the system `libvlc`. Windows and macOS builds reference the VideoLAN native NuGet packages. Name is drawn in the cue list, not over the video, so the Avalonia airspace limit on overlays does not affect v1.
+
+`HktReview.App` is a console stub until the shell step. It references neither Avalonia nor LibVLC.
+
+## Show directory
+
+The feedback pack is the show workdir. Video is bound from local storage and is not copied into the pack.
+
+```
+<show>/
+  show.json
+  <ass path from show.json>          # read-only
+  review_decisions.jsonl             # subtitle patch; created on first edit
+  diarization/
+    speaker_hints.tsv                # optional
+    speaker_hints.json               # optional twin
+  review/
+    speaker_decisions.jsonl          # append-only; created on first speaker action
+```
+
+`samples/one-show` is a pack with no video and no decision logs.
+
+`show.json`:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `title` | yes | Window title |
+| `ass` | yes | ASS path relative to the show directory |
+| `members` | yes | `{ "name", "ja" }` list. `name` is the English full name written into ASS Name |
+| `id` | no | Stable id for the session store |
+| `video` | no | Default video path, relative or absolute, used when that file exists |
+
+Unknown JSON properties are ignored. A missing `show.json` still opens the video and the ASS if the reviewer picks both files, and the picker falls back to Crowd, All, Unknown, Guest, plus Name values already on cues. The status line says the member list is incomplete.
+
+Session memory (last video path, last speed) lives outside the pack, under the platform app-data directory for `hkt-review`. It is not a bot contract.
+
+## UI surfaces
+
+```
+[ Show title | video path | ASS path (read-only) | hints: loaded / absent ]
+[ Video                                                     ] [ Speaker detail ]
+[ Play  Pause  Seek  Speed-  Speed+  Previous cue  Next cue ]
+[ Cue list: start | end | Name | raw Text | hint | confidence ]
+[ Editor: text, in/out, retime, split, merge, delete, insert ]
+```
+
+**Show and video.** Pick the pack directory and a local video file (anything LibVLC opens, typically mp4 or mkv). If `show.json` `video` exists, it is the initial bind. Replacing the video does not write the pack.
+
+**Transport.** Play, pause, seek bar, and the speed steps above. Previous / next cue move the playhead to the neighboring displayed start. The time readout is media time on the LOD file.
+
+**Cue list.** One row per displayed cue, including top notes. Columns are start, end, Name, raw Text, hint name, confidence. Name is always present, including Crowd, All, Member, Note, Unknown, and `Guest:…`. An empty Name renders as an empty cell with a warning chip. Click seeks to the displayed start. The active row is the cue whose displayed interval contains the playhead. On overlap, the earlier displayed start wins, then list order.
+
+**Cue editor.** Raw Text is the ASS Text field, override tags included. The list shows that same raw string so tags stay visible. Actions: set in to playhead, set out to playhead, nudge ±0.10 s and ±0.01 s (one centisecond), split at playhead, merge with the next displayed cue, delete, insert at playhead, set speaker. Insert of a top note uses Style `Note`, Name `Note`, and a Text that contains `{\an8}`.
+
+**Speaker picker.** Shown for speech cues. Hidden for Style `Note`. Entries are every `members[].name` in file order, then Crowd, All, Unknown, and a Guest box. `Guest:` is prefixed to the trimmed text (`Guest:MC`). A value that already starts with `Guest:` is kept as typed. `Member` and `Note` are legal Name values already stored on cues; they are not extra picker rows. `Member` stays visible on the cue until the reviewer changes it.
+
+**Hint detail.** Hint name, confidence chip, `runner_up`, `ja_text`, `top_cos`, `margin`, `segment`, and `current_tag`. `solo_clean` is a checkbox on confirm, fix, and each split part: this cue is a clean solo the diarizer may use as an enrollment seed. It is stored only on the speaker log.
+
+**Status.** Last append path and any write error. The ASS path keeps a read-only badge.
+
+Confidence chips: `high` green, `medium` amber, `unsure` red. A cue with no joined hint has no chip.
+
+## ASS read
+
+UTF-8, with or without BOM. The reader uses Dialogue lines only. Script Info and Styles stay in the file and are not rewritten.
+
+Dialogue fields, in order:
+
+`Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
+
+Text is the remainder of the line after the ninth comma, so commas inside Text are part of Text.
+
+Times use `H:MM:SS.cc` (centiseconds). Examples: `0:00:01.00`, `1:02:03.40`.
+
+| Style | Kind | On screen |
+| --- | --- | --- |
+| `Default` | Speech | Bottom dialogue |
+| `Note` | Note | Top note. Text includes `{\an8}` and that tag is preserved |
+
+Any other Style is kept as-is, shown with its Style name, and edited with the speech controls.
+
+Name is an English full name from `show.json`, or one of `Crowd`, `All`, `Member`, `Note`.
+
+**Cue identity** is the original Start string, copied verbatim from the ASS line. Edits do not change the identity. Displayed times can change.
+
+**Canonical times** are used for new timestamps and for joining hints: hours with no leading zero except `0` itself, two-digit minutes, seconds, and centiseconds, dot before centiseconds (`0:01:02.30`). Two strings are the same instant when their canonical forms match. The identity field still stores the verbatim original Start.
+
+The in-memory fold applies `review_decisions.jsonl` in file order for display. The fold is not written back to the ASS.
+
+## Subtitle patch
+
+Path: `<show>/review_decisions.jsonl`, next to the working files inside the show directory. It is a sibling of the ASS, not a rewrite of the ASS.
+
+The v1 writer appends UTF-8 JSONL (no BOM, one object per line, `\n` terminated). It creates the file on the first edit and does not rewrite earlier lines. A file whose first non-whitespace byte is `[` is a JSON array of the same objects; the reader accepts that form so a hand-edited array still folds. The writer does not emit the array form.
+
+Each object is a `PatchOp`. `at` is optional ISO-8601 UTC. File order is the apply order.
+
+| `op` | Required fields | Effect |
+| --- | --- | --- |
+| `retime` | `start`, `old_start`, `new_start`, `new_end`, plus preservation fields | Change displayed start and end |
+| `merge` | `start`, `with_start`, `new_start`, `new_end`, `text`, plus preservation fields | Keep `start`, drop `with_start`, set the combined text and range |
+| `split` | `start`, `parts` | Replace the cue with parts. Part 0 keeps identity `start`. Later parts are new cues identified by their own `start` |
+| `delete` | `start` | Remove the cue. Include `old_start` when the cue was already retimed |
+| `set_text` | `start`, `text`, plus preservation fields | Replace Text. Include `old_start` when already retimed |
+| `set_speaker` | `start`, `name`, plus preservation fields | Replace Name. Include `old_start` when already retimed |
+| `insert` | `start`, `new_end`, `layer`, `style`, `name`, `margin_l`, `margin_r`, `margin_v`, `effect`, `text` | Add a cue that has no original Dialogue line. `start` is its identity. No `old_start` |
+
+`old_start` is the original Start, the same value as `start`. It is present on `retime`, and on every later op for a cue whose displayed timing already differs from the original Start.
+
+Preservation fields are `layer`, `style`, `margin_l`, `margin_r`, `margin_v`, and `effect`, copied from the source Dialogue line. Override tags inside Text travel with `text`. The editor saves the raw Text string and does not strip `{\…}` tags. v1 does not offer a control that changes layer, margins, or effect; the fields are copied so a merge step can keep them.
+
+`parts[]` objects use `start`, `end`, `name`, and `text`. Omitted style, layer, margins, and effect on a part mean "copy from the parent cue".
+
+An `insert` whose `start` matches an existing identity is refused and is not appended.
+
+```jsonl
+{"op":"retime","start":"0:00:01.00","old_start":"0:00:01.00","new_start":"0:00:01.20","new_end":"0:00:03.40","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"set_text","start":"0:00:01.00","old_start":"0:00:01.00","text":"Hello, everyone.","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"set_speaker","start":"0:00:03.20","name":"Kokoha Fujino","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"merge","start":"0:00:01.00","old_start":"0:00:01.00","with_start":"0:00:03.20","new_start":"0:00:01.20","new_end":"0:00:05.00","text":"Hello, everyone. {\\i1}Over here.{\\i0}","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"split","start":"0:00:08.00","parts":[{"start":"0:00:08.00","end":"0:00:09.00","name":"Yuka Akiyoshi","text":"From the left."},{"start":"0:00:09.00","end":"0:00:10.00","name":"Yuka Eura","text":"From the right."}]}
+{"op":"delete","start":"0:00:05.00"}
+{"op":"insert","start":"0:00:12.00","new_end":"0:00:13.50","layer":0,"style":"Default","name":"Crowd","margin_l":0,"margin_r":0,"margin_v":0,"effect":"","text":"Cheer."}
+```
+
+Fold rules for the cue list:
+
+1. Start from Dialogue cues in file order. Identity is the verbatim Start.
+2. `retime` changes displayed start and end. Identity stays.
+3. `set_text` and `set_speaker` change Text and Name.
+4. `delete` removes the cue. A later op for that identity is an error on the status line.
+5. `merge` updates the survivor and removes the cue whose identity is `with_start`. One merge line is the whole operation; the writer does not also append `delete`.
+6. `split` removes the parent row. Part 0 inherits identity `start`. Each later part is a new cue.
+7. `insert` appends a cue with identity `start`.
+
+Displayed list order is displayed start, then original file order.
+
+## Diarizer hints
+
+Optional. When both files exist, the JSON twin is used if it parses, and the TSV is the fallback. A missing `diarization/` directory leaves the hint column empty and leaves the rest of the UI available. A hints file that is present but missing a required column disables hints and reports the column name.
+
+TSV header, tab-separated, in this order:
+
+```
+start	end	segment	current_tag	ja_text	hint_name	confidence	top_cos	margin	runner_up
+```
+
+Extra columns are ignored. `confidence` is `high`, `medium`, or `unsure`. `segment` is an opaque id; a JSON number is accepted and stored as a string. Empty `top_cos`, `margin`, and `runner_up` are null.
+
+Join key: canonical Start. The first hint wins when two hints share a start, and the status line counts the duplicate. Hints that match no cue increment an unmatched count and do not become cue rows.
+
+`current_tag` and `ja_text` are context for the reviewer. They are not written back. The Name column shows the folded ASS Name. The hint column shows `hint_name` independently.
+
+## Speaker decisions
+
+Path: `<show>/review/speaker_decisions.jsonl`. Append-only UTF-8 JSONL. The writer creates `review/` on the first speaker action. The latest line for a `cue_start` wins. Earlier lines stay in the file. `cue_start` is the cue identity (verbatim original Start).
+
+| `action` | Fields | Meaning |
+| --- | --- | --- |
+| `confirm` | `cue_start`, `name`, `solo_clean` | Accept a name, usually the hint |
+| `fix` | `cue_start`, `name`, `solo_clean` | Choose a different name |
+| `unsure` | `cue_start` | Reviewer does not assign a speaker. No `name`, `parts`, or `solo_clean` |
+| `split` | `cue_start`, `parts` | More than one speaker. Each part has `start`, `end`, `name`, `solo_clean` |
+
+`at` is optional on every line. Serializer omits null properties.
+
+```jsonl
+{"action":"confirm","cue_start":"0:00:08.00","name":"Yuka Akiyoshi","solo_clean":true}
+{"action":"fix","cue_start":"0:00:01.00","name":"Kokoha Fujino","solo_clean":false}
+{"action":"unsure","cue_start":"0:00:10.00"}
+{"action":"split","cue_start":"0:00:03.20","parts":[{"start":"0:00:03.20","end":"0:00:04.10","name":"Kokoha Eguchi","solo_clean":true},{"start":"0:00:04.10","end":"0:00:05.00","name":"Kokoha Fujino","solo_clean":false}]}
+```
+
+Speaker actions that change the ASS Name also append a subtitle patch, so Subtitleist can update Name without reading the speaker log.
+
+| Speaker action | Subtitle patch |
+| --- | --- |
+| `confirm` | `set_speaker` with that `name` |
+| `fix` | `set_speaker` with that `name` |
+| `unsure` | none |
+| `split` | `split` with the same part times and names. Speaker parts have no Text. The subtitle parts take their text from the editor; part 0 keeps the original Text until the reviewer retypes it |
+| `solo_clean` | none. Not an ASS field |
+
+Retime, set text, merge, delete, and insert write the subtitle patch only.
+
+## Names that stay distinct
+
+The picker is keyed by the full `members[].name` string. It must not group by given name, nickname, or cosine neighbor.
+
+| Pair | People | Expected `name` when the pack uses official order |
+| --- | --- | --- |
+| Kokoha | 江口心々華 and 藤野心葉 | `Kokoha Eguchi` and `Kokoha Fujino` |
+| Yuka | 秋吉優花 and 江浦優香 | `Yuka Akiyoshi` and `Yuka Eura` |
+
+If a pack's ASS already uses a different full-name spelling, `show.json` `name` wins and is copied verbatim. The two people in each pair still occupy two picker rows. These pairs are data on `DistinctSpeakerPairs` in `HktReview.Domain`.
+
+## Video clock
+
+Seek and cue times are media time on the opened file. Convert `H:MM:SS.cc` to seconds as hours×3600 + minutes×60 + seconds + centiseconds/100. There is no offset control. When the picture and the line disagree, the reviewer retimes the cue.
+
+Speed changes the playback rate only. It does not scale stored timestamps.
+
+## Failures
+
+| Condition | Result |
+| --- | --- |
+| ASS missing | Cue list and editor stay closed. Video may still play |
+| Video missing | Cue list still loads. Transport stays closed |
+| Hints missing | Hint column empty |
+| `show.json` missing | Picker fallback listed above |
+| Patch or decision append fails | Status shows the error. The ASS is not opened for write |
+| `delete` then a later op on that identity | Status error. No second line is appended |
+
+## HKT Loremaster
+
+Out of the app for v1. A later read-only hint may look up `assets/hkt48/glossary.json` by speaker Name and show the gloss next to the picker. The UI does not write glossary or lore files.
+
+## Skeleton
+
+| Project | Holds |
+| --- | --- |
+| `HktReview.Domain` | `AssCue`, `PatchOp`, `SpeakerHint`, `SpeakerDecision`, `ShowManifest`, `DistinctSpeakerPairs`. JSON names match this spec |
+| `HktReview.IO` | `ShowPaths` and the reader/writer interfaces. Method bodies throw `NotImplementedException` |
+| `HktReview.App` | Prints the surface list and exits |
+
+The stub build is `dotnet build HktReview.slnx`.

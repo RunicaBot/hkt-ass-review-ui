@@ -1,0 +1,20 @@
+﻿<!--
+  Planning stub. The implementation host is Avalonia 11.3+ with
+  LibVLCSharp.Avalonia 3.10.x. Those packages are intentionally not
+  referenced in this solution. See SPEC.md.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\HktReview.Domain\HktReview.Domain.csproj" />
+    <ProjectReference Include="..\HktReview.IO\HktReview.IO.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
