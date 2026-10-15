@@ -5,8 +5,7 @@ namespace HktReview.Domain;
 /// <summary>
 /// One line of <c>review_decisions.jsonl</c>. Wire names are snake_case.
 /// <see cref="Start"/> is the original ASS Start. A retimed cue also carries
-/// <see cref="OldStart"/>. This record is the write contract; nothing in this
-/// skeleton serializes it yet. See SPEC.md.
+/// <see cref="OldStart"/>. See SPEC.md.
 /// </summary>
 public sealed record PatchOp
 {

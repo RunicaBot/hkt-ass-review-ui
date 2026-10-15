@@ -1,0 +1,398 @@
+namespace HktReview.Domain;
+
+/// <summary>
+/// Applies <c>review_decisions.jsonl</c> in file order for display.
+/// The ASS file is not a parameter and is not written.
+/// </summary>
+public static class CueFold
+{
+    public static FoldResult Apply(IReadOnlyList<AssCue> cues, IReadOnlyList<PatchOp> ops)
+    {
+        var working = new List<MutableCue>();
+        for (var index = 0; index < cues.Count; index++)
+        {
+            working.Add(MutableCue.From(cues[index], index));
+        }
+
+        var warnings = new List<string>();
+        var spent = new HashSet<string>(StringComparer.Ordinal);
+        var nextOrder = cues.Count;
+
+        foreach (var op in ops)
+        {
+            switch (op.Op)
+            {
+                case PatchOpKind.Retime:
+                    Retime(working, spent, op, warnings);
+                    break;
+                case PatchOpKind.SetText:
+                    Mutate(working, spent, op, warnings, cue =>
+                    {
+                        if (op.Text is not null)
+                        {
+                            cue.Text = op.Text;
+                        }
+                    });
+                    break;
+                case PatchOpKind.SetSpeaker:
+                    Mutate(working, spent, op, warnings, cue =>
+                    {
+                        if (op.Name is not null)
+                        {
+                            cue.Name = op.Name;
+                        }
+                    });
+                    break;
+                case PatchOpKind.Delete:
+                    Delete(working, spent, op, warnings);
+                    break;
+                case PatchOpKind.Merge:
+                    Merge(working, spent, op, warnings);
+                    break;
+                case PatchOpKind.Split:
+                    Split(working, spent, op, warnings);
+                    break;
+                case PatchOpKind.Insert:
+                    Insert(working, spent, op, warnings, ref nextOrder);
+                    break;
+            }
+        }
+
+        var displayed = working
+            .Where(cue => !cue.Removed)
+            .Select(cue => cue.ToEffective())
+            .OrderBy(cue => AssClock.TryParse(cue.DisplayStart, out var cs) ? cs : int.MaxValue)
+            .ThenBy(cue => cue.Order)
+            .ThenBy(cue => cue.SubOrder)
+            .ToList();
+
+        return new FoldResult(displayed, warnings, spent);
+    }
+
+    private static void Retime(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
+    {
+        var cue = Find(cues, spent, op.Start, warnings);
+        if (cue is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(op.NewStart))
+        {
+            cue.DisplayStart = op.NewStart;
+        }
+
+        if (!string.IsNullOrWhiteSpace(op.NewEnd))
+        {
+            cue.DisplayEnd = op.NewEnd;
+        }
+
+        cue.WasRetimed = true;
+        ApplyPreservation(cue, op);
+    }
+
+    private static void Mutate(
+        List<MutableCue> cues,
+        HashSet<string> spent,
+        PatchOp op,
+        List<string> warnings,
+        Action<MutableCue> change)
+    {
+        var cue = Find(cues, spent, op.Start, warnings);
+        if (cue is null)
+        {
+            return;
+        }
+
+        change(cue);
+        ApplyPreservation(cue, op);
+        if (op.OldStart is not null)
+        {
+            cue.WasRetimed = true;
+        }
+    }
+
+    private static void Delete(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
+    {
+        var cue = Find(cues, spent, op.Start, warnings);
+        if (cue is null)
+        {
+            return;
+        }
+
+        cue.Removed = true;
+        Remember(spent, cue.Identity);
+    }
+
+    private static void Merge(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
+    {
+        var survivor = Find(cues, spent, op.Start, warnings);
+        if (survivor is null)
+        {
+            return;
+        }
+
+        MutableCue? consumed = null;
+        if (!string.IsNullOrWhiteSpace(op.WithStart))
+        {
+            consumed = Find(cues, spent, op.WithStart, warnings);
+        }
+
+        if (!string.IsNullOrWhiteSpace(op.NewStart))
+        {
+            survivor.DisplayStart = op.NewStart;
+        }
+
+        if (!string.IsNullOrWhiteSpace(op.NewEnd))
+        {
+            survivor.DisplayEnd = op.NewEnd;
+        }
+
+        if (op.Text is not null)
+        {
+            survivor.Text = op.Text;
+        }
+
+        ApplyPreservation(survivor, op);
+        survivor.WasRetimed = survivor.WasRetimed
+            || op.OldStart is not null
+            || !AssClock.SameInstant(survivor.Identity, survivor.DisplayStart);
+
+        if (consumed is not null)
+        {
+            consumed.Removed = true;
+            Remember(spent, consumed.Identity);
+        }
+    }
+
+    private static void Split(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
+    {
+        var parent = Find(cues, spent, op.Start, warnings);
+        if (parent is null)
+        {
+            return;
+        }
+
+        if (op.Parts is null || op.Parts.Count == 0)
+        {
+            warnings.Add($"Split {op.Start} has no parts.");
+            return;
+        }
+
+        parent.Removed = true;
+        for (var index = 0; index < op.Parts.Count; index++)
+        {
+            var part = op.Parts[index];
+            var identity = index == 0 ? parent.Identity : part.Start;
+            var child = new MutableCue
+            {
+                Identity = identity,
+                Order = parent.Order,
+                SubOrder = index,
+                Layer = part.Layer ?? parent.Layer,
+                DisplayStart = part.Start,
+                DisplayEnd = part.End,
+                Style = part.Style ?? parent.Style,
+                Name = part.Name ?? parent.Name,
+                MarginL = part.MarginL ?? parent.MarginL,
+                MarginR = part.MarginR ?? parent.MarginR,
+                MarginV = part.MarginV ?? parent.MarginV,
+                Effect = part.Effect ?? parent.Effect,
+                Text = part.Text ?? parent.Text,
+                WasRetimed = index == 0
+                    && (parent.WasRetimed || !AssClock.SameInstant(parent.Identity, part.Start)),
+            };
+            child.Kind = KindFor(child.Style);
+            cues.Add(child);
+        }
+    }
+
+    private static void Insert(
+        List<MutableCue> cues,
+        HashSet<string> spent,
+        PatchOp op,
+        List<string> warnings,
+        ref int nextOrder)
+    {
+        if (string.IsNullOrWhiteSpace(op.NewEnd) || string.IsNullOrWhiteSpace(op.Text))
+        {
+            warnings.Add($"Insert {op.Start} is missing an end or text.");
+            return;
+        }
+
+        if (IsSpent(spent, op.Start) || cues.Any(cue => !cue.Removed && SameIdentity(cue.Identity, op.Start)))
+        {
+            warnings.Add($"Insert {op.Start} matches an existing cue.");
+            return;
+        }
+
+        var style = op.Style ?? "Default";
+        cues.Add(new MutableCue
+        {
+            Identity = op.Start,
+            Order = nextOrder++,
+            SubOrder = 0,
+            Layer = op.Layer ?? 0,
+            DisplayStart = op.Start,
+            DisplayEnd = op.NewEnd,
+            Style = style,
+            Name = op.Name ?? "",
+            MarginL = op.MarginL ?? 0,
+            MarginR = op.MarginR ?? 0,
+            MarginV = op.MarginV ?? 0,
+            Effect = op.Effect ?? "",
+            Text = op.Text,
+            Kind = KindFor(style),
+            WasRetimed = false,
+        });
+    }
+
+    private static MutableCue? Find(List<MutableCue> cues, HashSet<string> spent, string start, List<string> warnings)
+    {
+        if (IsSpent(spent, start))
+        {
+            warnings.Add($"No cue with start {start}.");
+            return null;
+        }
+
+        var exact = cues.FirstOrDefault(cue => !cue.Removed && cue.Identity == start);
+        if (exact is not null)
+        {
+            return exact;
+        }
+
+        var matches = cues
+            .Where(cue => !cue.Removed && AssClock.SameInstant(cue.Identity, start))
+            .ToList();
+        if (matches.Count == 1)
+        {
+            return matches[0];
+        }
+
+        warnings.Add($"No cue with start {start}.");
+        return null;
+    }
+
+    private static void ApplyPreservation(MutableCue cue, PatchOp op)
+    {
+        if (op.Layer is int layer)
+        {
+            cue.Layer = layer;
+        }
+
+        if (op.Style is not null)
+        {
+            cue.Style = op.Style;
+            cue.Kind = KindFor(op.Style);
+        }
+
+        if (op.MarginL is int marginL)
+        {
+            cue.MarginL = marginL;
+        }
+
+        if (op.MarginR is int marginR)
+        {
+            cue.MarginR = marginR;
+        }
+
+        if (op.MarginV is int marginV)
+        {
+            cue.MarginV = marginV;
+        }
+
+        if (op.Effect is not null)
+        {
+            cue.Effect = op.Effect;
+        }
+    }
+
+    private static bool IsSpent(HashSet<string> spent, string start) =>
+        spent.Contains(start) || (AssClock.TryParse(start, out var cs) && spent.Contains(AssClock.Format(cs)));
+
+    private static bool SameIdentity(string identity, string start) =>
+        identity == start || AssClock.SameInstant(identity, start);
+
+    private static void Remember(HashSet<string> spent, string identity)
+    {
+        spent.Add(identity);
+        if (AssClock.TryParse(identity, out var cs))
+        {
+            spent.Add(AssClock.Format(cs));
+        }
+    }
+
+    private static CueKind KindFor(string style) =>
+        style == "Note" ? CueKind.Note : CueKind.Speech;
+
+    private sealed class MutableCue
+    {
+        public required string Identity { get; init; }
+
+        public int Order { get; init; }
+
+        public int SubOrder { get; init; }
+
+        public int Layer { get; set; }
+
+        public required string DisplayStart { get; set; }
+
+        public required string DisplayEnd { get; set; }
+
+        public required string Style { get; set; }
+
+        public required string Name { get; set; }
+
+        public int MarginL { get; set; }
+
+        public int MarginR { get; set; }
+
+        public int MarginV { get; set; }
+
+        public required string Effect { get; set; }
+
+        public required string Text { get; set; }
+
+        public CueKind Kind { get; set; }
+
+        public bool WasRetimed { get; set; }
+
+        public bool Removed { get; set; }
+
+        public static MutableCue From(AssCue cue, int order) => new()
+        {
+            Identity = cue.Start,
+            Order = order,
+            SubOrder = 0,
+            Layer = cue.Layer,
+            DisplayStart = cue.Start,
+            DisplayEnd = cue.End,
+            Style = cue.Style,
+            Name = cue.Name,
+            MarginL = cue.MarginL,
+            MarginR = cue.MarginR,
+            MarginV = cue.MarginV,
+            Effect = cue.Effect,
+            Text = cue.Text,
+            Kind = cue.Kind,
+            WasRetimed = false,
+        };
+
+        public EffectiveCue ToEffective() => new(
+            Identity,
+            Order,
+            SubOrder,
+            Layer,
+            DisplayStart,
+            DisplayEnd,
+            Style,
+            Name,
+            MarginL,
+            MarginR,
+            MarginV,
+            Effect,
+            Text,
+            Kind,
+            WasRetimed);
+    }
+}

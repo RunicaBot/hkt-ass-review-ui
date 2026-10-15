@@ -1,0 +1,378 @@
+using System.Globalization;
+
+namespace HktReview.Domain;
+
+/// <summary>
+/// Builds patch and speaker-decision records. It does not touch files.
+/// </summary>
+public static class ReviewEditor
+{
+    public static EditResult Retime(EffectiveCue cue, string newStart, string newEnd)
+    {
+        if (!AssClock.TryParse(newStart, out var startCs) || !AssClock.TryParse(newEnd, out var endCs))
+        {
+            return EditResult.Fail("Times must be H:MM:SS.cc.");
+        }
+
+        if (endCs <= startCs)
+        {
+            return EditResult.Fail("The out point has to be after the in point.");
+        }
+
+        return Done(Preserve(cue, new PatchOp
+        {
+            Op = PatchOpKind.Retime,
+            Start = cue.Identity,
+            OldStart = cue.Identity,
+            NewStart = AssClock.Format(startCs),
+            NewEnd = AssClock.Format(endCs),
+            At = Stamp(),
+        }));
+    }
+
+    public static EditResult Shift(EffectiveCue cue, double deltaSeconds)
+    {
+        var start = AssClock.ToSeconds(cue.DisplayStart) + deltaSeconds;
+        var end = AssClock.ToSeconds(cue.DisplayEnd) + deltaSeconds;
+        if (start < 0)
+        {
+            return EditResult.Fail("The cue would start before 0:00:00.00.");
+        }
+
+        return Retime(cue, AssClock.FromSeconds(start), AssClock.FromSeconds(end));
+    }
+
+    public static EditResult SetText(EffectiveCue cue, string text) =>
+        Done(WithOldStart(cue, Preserve(cue, new PatchOp
+        {
+            Op = PatchOpKind.SetText,
+            Start = cue.Identity,
+            Text = text,
+            At = Stamp(),
+        })));
+
+    public static EditResult SetSpeaker(EffectiveCue cue, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return EditResult.Fail("Pick a speaker.");
+        }
+
+        return Done(WithOldStart(cue, Preserve(cue, new PatchOp
+        {
+            Op = PatchOpKind.SetSpeaker,
+            Start = cue.Identity,
+            Name = name.Trim(),
+            At = Stamp(),
+        })));
+    }
+
+    public static EditResult Delete(EffectiveCue cue) =>
+        Done(new PatchOp
+        {
+            Op = PatchOpKind.Delete,
+            Start = cue.Identity,
+            OldStart = cue.OldStart,
+            At = Stamp(),
+        });
+
+    public static EditResult Merge(EffectiveCue cue, EffectiveCue? next)
+    {
+        if (next is null)
+        {
+            return EditResult.Fail("There is no next cue to merge.");
+        }
+
+        if (cue.Identity == next.Identity)
+        {
+            return EditResult.Fail("A cue cannot merge with itself.");
+        }
+
+        var startCs = Math.Min(AssClock.Parse(cue.DisplayStart), AssClock.Parse(next.DisplayStart));
+        var endCs = Math.Max(AssClock.Parse(cue.DisplayEnd), AssClock.Parse(next.DisplayEnd));
+        var moved = !AssClock.SameInstant(cue.Identity, AssClock.Format(startCs));
+        return Done(Preserve(cue, new PatchOp
+        {
+            Op = PatchOpKind.Merge,
+            Start = cue.Identity,
+            OldStart = cue.WasRetimed || moved ? cue.Identity : null,
+            WithStart = next.Identity,
+            NewStart = AssClock.Format(startCs),
+            NewEnd = AssClock.Format(endCs),
+            Text = JoinText(cue.Text, next.Text),
+            At = Stamp(),
+        }));
+    }
+
+    public static EditResult Split(EffectiveCue cue, double atSeconds, string? partName, string? partText)
+    {
+        if (!TrySplitPoint(cue, atSeconds, out var at, out var error))
+        {
+            return EditResult.Fail(error!);
+        }
+
+        return Done(new PatchOp
+        {
+            Op = PatchOpKind.Split,
+            Start = cue.Identity,
+            OldStart = cue.OldStart,
+            Parts =
+            [
+                new PatchPart
+                {
+                    Start = AssClock.Canonical(cue.DisplayStart),
+                    End = at,
+                    Name = cue.Name,
+                    Text = cue.Text,
+                },
+                new PatchPart
+                {
+                    Start = at,
+                    End = AssClock.Canonical(cue.DisplayEnd),
+                    Name = string.IsNullOrWhiteSpace(partName) ? cue.Name : partName.Trim(),
+                    Text = partText ?? "",
+                },
+            ],
+            At = Stamp(),
+        });
+    }
+
+    public static EditResult Insert(
+        IReadOnlyList<EffectiveCue> cues,
+        IReadOnlySet<string> spentIdentities,
+        double atSeconds,
+        string text,
+        string name,
+        bool note)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return EditResult.Fail("Enter the text to insert.");
+        }
+
+        if (!note && string.IsNullOrWhiteSpace(name))
+        {
+            return EditResult.Fail("Pick a speaker for the new line.");
+        }
+
+        var start = AssClock.FromSeconds(atSeconds);
+        if (cues.Any(cue => cue.Identity == start || AssClock.SameInstant(cue.Identity, start))
+            || spentIdentities.Contains(start))
+        {
+            return EditResult.Fail($"A cue already uses {start}.");
+        }
+
+        var body = text;
+        if (note && !body.Contains(@"{\an8}", StringComparison.Ordinal))
+        {
+            body = @"{\an8}" + body;
+        }
+
+        return Done(new PatchOp
+        {
+            Op = PatchOpKind.Insert,
+            Start = start,
+            NewEnd = AssClock.FromSeconds(atSeconds + 2),
+            Layer = 0,
+            Style = note ? "Note" : "Default",
+            Name = note ? "Note" : name.Trim(),
+            MarginL = 0,
+            MarginR = 0,
+            MarginV = 0,
+            Effect = "",
+            Text = body,
+            At = Stamp(),
+        });
+    }
+
+    public static SpeakerEditResult Confirm(EffectiveCue cue, SpeakerHint? hint, bool soloClean)
+    {
+        if (cue.Kind == CueKind.Note)
+        {
+            return SpeakerEditResult.Fail("Notes do not take a speaker.");
+        }
+
+        if (hint is null || string.IsNullOrWhiteSpace(hint.HintName))
+        {
+            return SpeakerEditResult.Fail("This cue has no hint to confirm.");
+        }
+
+        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, parts: null);
+    }
+
+    public static SpeakerEditResult Fix(EffectiveCue cue, string? name, bool soloClean)
+    {
+        if (cue.Kind == CueKind.Note)
+        {
+            return SpeakerEditResult.Fail("Notes do not take a speaker.");
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return SpeakerEditResult.Fail("Pick a speaker.");
+        }
+
+        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, parts: null);
+    }
+
+    public static SpeakerEditResult Unsure(EffectiveCue cue)
+    {
+        if (cue.Kind == CueKind.Note)
+        {
+            return SpeakerEditResult.Fail("Notes do not take a speaker.");
+        }
+
+        return new SpeakerEditResult(
+            new SpeakerDecision
+            {
+                Action = SpeakerAction.Unsure,
+                CueStart = cue.Identity,
+                At = Stamp(),
+            },
+            Patch: null,
+            Error: null);
+    }
+
+    public static SpeakerEditResult SplitSpeakers(
+        EffectiveCue cue,
+        double atSeconds,
+        string? firstName,
+        bool firstSolo,
+        string? secondName,
+        bool secondSolo,
+        string? secondText)
+    {
+        if (cue.Kind == CueKind.Note)
+        {
+            return SpeakerEditResult.Fail("Notes do not take a speaker.");
+        }
+
+        if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(secondName))
+        {
+            return SpeakerEditResult.Fail("Pick a speaker for both parts.");
+        }
+
+        if (!TrySplitPoint(cue, atSeconds, out var at, out var error))
+        {
+            return SpeakerEditResult.Fail(error!);
+        }
+
+        var split = Split(cue, atSeconds, secondName, secondText);
+        if (!split.Ok)
+        {
+            return SpeakerEditResult.Fail(split.Error!);
+        }
+
+        var first = split.Op!.Parts![0];
+        var second = split.Op.Parts[1];
+        var decision = new SpeakerDecision
+        {
+            Action = SpeakerAction.Split,
+            CueStart = cue.Identity,
+            Parts =
+            [
+                new SpeakerPart
+                {
+                    Start = first.Start,
+                    End = at,
+                    Name = firstName.Trim(),
+                    SoloClean = firstSolo,
+                },
+                new SpeakerPart
+                {
+                    Start = second.Start,
+                    End = second.End,
+                    Name = secondName.Trim(),
+                    SoloClean = secondSolo,
+                },
+            ],
+            At = Stamp(),
+        };
+
+        var patch = split.Op with
+        {
+            Parts =
+            [
+                first with { Name = firstName.Trim() },
+                second with { Name = secondName.Trim() },
+            ],
+        };
+        return new SpeakerEditResult(decision, patch, null);
+    }
+
+    private static SpeakerEditResult Speaker(
+        EffectiveCue cue,
+        SpeakerAction action,
+        string name,
+        bool soloClean,
+        IReadOnlyList<SpeakerPart>? parts)
+    {
+        var spoken = SetSpeaker(cue, name);
+        return new SpeakerEditResult(
+            new SpeakerDecision
+            {
+                Action = action,
+                CueStart = cue.Identity,
+                Name = name,
+                SoloClean = soloClean,
+                Parts = parts,
+                At = Stamp(),
+            },
+            spoken.Op,
+            null);
+    }
+
+    private static bool TrySplitPoint(EffectiveCue cue, double atSeconds, out string at, out string? error)
+    {
+        at = AssClock.FromSeconds(atSeconds);
+        var atCs = AssClock.Parse(at);
+        var startCs = AssClock.Parse(cue.DisplayStart);
+        var endCs = AssClock.Parse(cue.DisplayEnd);
+        if (atCs <= startCs || atCs >= endCs)
+        {
+            error = "Place the playhead inside the cue to split it.";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    private static PatchOp Preserve(EffectiveCue cue, PatchOp op) => op with
+    {
+        Layer = cue.Layer,
+        Style = cue.Style,
+        MarginL = cue.MarginL,
+        MarginR = cue.MarginR,
+        MarginV = cue.MarginV,
+        Effect = cue.Effect,
+    };
+
+    private static PatchOp WithOldStart(EffectiveCue cue, PatchOp op) =>
+        cue.WasRetimed ? op with { OldStart = cue.Identity } : op;
+
+    private static string JoinText(string left, string right)
+    {
+        if (string.IsNullOrEmpty(left))
+        {
+            return right;
+        }
+
+        if (string.IsNullOrEmpty(right))
+        {
+            return left;
+        }
+
+        if (char.IsWhiteSpace(left[^1]) || char.IsWhiteSpace(right[0]))
+        {
+            return left + right;
+        }
+
+        return left + " " + right;
+    }
+
+    private static EditResult Done(PatchOp op) => new(op, null);
+
+    private static string Stamp() =>
+        DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+}

@@ -6,13 +6,9 @@ The app writes sibling patch files. The ASS file stays byte-for-byte unchanged. 
 
 ## Plan
 
-1. **This change** — this spec, the README, a buildable .NET 10 skeleton, and a sample feedback pack. No player and no editor.
-2. **Read path** — parse `show.json`, ASS Dialogue, and speaker hints. Fold an existing subtitle patch in memory for display. Tests use `samples/one-show`. Still no window.
-3. **Write path** — append `review_decisions.jsonl` and `review/speaker_decisions.jsonl`.
-4. **Shell** — Avalonia window, LibVLC transport, cue list, click-to-seek, speed, Name on every row.
-5. **Edits** — retime, merge, split, delete, set text, set speaker, insert, wired to the subtitle patch.
-6. **Hints** — confidence colors, speaker picker, dual-write into both logs, distinct Kokoha and Yuka pairs.
-7. **Later** — read-only HKT Loremaster glossary hints. Optional local web host over the same Domain and IO projects.
+1. **Planning** — this spec, the README, the project split, and `samples/one-show`.
+2. **v1, now in the app** — read `show.json`, ASS, and hints; fold the patch in memory; append both logs; Avalonia + LibVLC transport; cue list with Name, click-to-seek, and speed; retime, merge, split, delete, set text, set speaker, and insert; hint colors and the speaker picker, with the Kokoha and Yuka pairs kept distinct.
+3. **Later** — read-only HKT Loremaster glossary hints. Optional local web host over the same Domain and IO projects.
 
 ## v1
 
@@ -52,7 +48,7 @@ Avalonia plus LibVLC is the v1 host because one desktop process can open a local
 
 LibVLC on Linux uses the system `libvlc`. Windows and macOS builds reference the VideoLAN native NuGet packages. Name is drawn in the cue list, not over the video, so the Avalonia airspace limit on overlays does not affect v1.
 
-`HktReview.App` is a console stub until the shell step. It references neither Avalonia nor LibVLC.
+`HktReview.App` is the Avalonia window. Domain and IO do not reference Avalonia or LibVLC.
 
 ## Show directory
 
@@ -267,12 +263,12 @@ Speed changes the playback rate only. It does not scale stored timestamps.
 
 Out of the app for v1. A later read-only hint may look up `assets/hkt48/glossary.json` by speaker Name and show the gloss next to the picker. The UI does not write glossary or lore files.
 
-## Skeleton
+## Projects
 
 | Project | Holds |
 | --- | --- |
-| `HktReview.Domain` | `AssCue`, `PatchOp`, `SpeakerHint`, `SpeakerDecision`, `ShowManifest`, `DistinctSpeakerPairs`. JSON names match this spec |
-| `HktReview.IO` | `ShowPaths` and the reader/writer interfaces. Method bodies throw `NotImplementedException` |
-| `HktReview.App` | Prints the surface list and exits |
+| `HktReview.Domain` | Cues, patch ops, the in-memory fold, edit builders, hint join, picker names |
+| `HktReview.IO` | ASS reader, JSONL logs, hint loader, session store. Writers append only |
+| `HktReview.App` | Avalonia window, LibVLC clock, cue list, editor |
 
-The stub build is `dotnet build HktReview.slnx`.
+`dotnet test` covers the fold, both logs, and a view-model pass that appends edits. The ASS bytes stay unchanged.

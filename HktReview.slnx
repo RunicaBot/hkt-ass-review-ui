@@ -8,4 +8,7 @@
     <Project Path="src/HktReview.Domain/HktReview.Domain.csproj" />
     <Project Path="src/HktReview.IO/HktReview.IO.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HktReview.Tests/HktReview.Tests.csproj" />
+  </Folder>
 </Solution>

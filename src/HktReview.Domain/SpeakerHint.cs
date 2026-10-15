@@ -15,6 +15,7 @@ public sealed record SpeakerHint
     public required string End { get; init; }
 
     [JsonPropertyName("segment")]
+    [JsonConverter(typeof(JsonFlexibleStringConverter))]
     public required string Segment { get; init; }
 
     [JsonPropertyName("current_tag")]

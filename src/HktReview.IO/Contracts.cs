@@ -24,6 +24,8 @@ public interface IAssDialogueReader
 /// </summary>
 public interface ISubtitlePatchLog
 {
+    IReadOnlyList<PatchOp> Read(string showDirectory);
+
     void Append(string showDirectory, PatchOp op);
 }
 
@@ -42,5 +44,7 @@ public interface ISpeakerHintSource
 /// </summary>
 public interface ISpeakerDecisionLog
 {
+    IReadOnlyList<SpeakerDecision> Read(string showDirectory);
+
     void Append(string showDirectory, SpeakerDecision decision);
 }

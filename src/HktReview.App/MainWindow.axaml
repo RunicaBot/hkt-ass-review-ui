@@ -1,0 +1,112 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vlc="using:LibVLCSharp.Avalonia"
+        x:Class="HktReview.App.MainWindow"
+        Title="{Binding ShowTitle}"
+        Width="1240"
+        Height="860"
+        MinWidth="980"
+        MinHeight="680">
+  <Grid Margin="10" RowDefinitions="Auto,Auto,260,*,Auto,Auto">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,8">
+      <Button Grid.Column="0" Content="Open pack" Click="OpenPackClick" Margin="0,0,8,0" />
+      <Button Grid.Column="1" Content="Open video" Click="OpenVideoClick" Margin="0,0,12,0" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock Text="{Binding VideoLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+        <TextBlock Text="{Binding AssLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+        <Border Background="#3A3A3A" CornerRadius="4" Padding="6,2">
+          <TextBlock Text="ASS read-only" FontSize="12" />
+        </Border>
+        <TextBlock Text="{Binding HintStatus}" VerticalAlignment="Center" />
+      </StackPanel>
+      <TextBlock Grid.Column="3" Text="{Binding MemberWarning}" VerticalAlignment="Center" Foreground="#F9A825" />
+    </Grid>
+
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="0,0,0,8">
+      <Button Grid.Column="0" Content="Previous" Command="{Binding PreviousCueCommand}" Margin="0,0,6,0" />
+      <Button Grid.Column="1" Content="{Binding PlayLabel}" Command="{Binding PlayCommand}" MinWidth="72" Margin="0,0,6,0" />
+      <Button Grid.Column="2" Content="Next" Command="{Binding NextCueCommand}" Margin="0,0,12,0" />
+      <TextBlock Grid.Column="3" Text="{Binding PlayheadText}" VerticalAlignment="Center" FontFamily="Consolas,Cascadia Mono,monospace" Margin="0,0,8,0" />
+      <Slider Grid.Column="4" Minimum="0" Maximum="{Binding DurationSeconds}" Value="{Binding SeekSeconds}" IsEnabled="{Binding HasVideo}" Margin="0,0,12,0" />
+      <Button Grid.Column="5" Content="Speed −" Command="{Binding SpeedDownCommand}" Margin="0,0,6,0" />
+      <TextBlock Grid.Column="6" Text="{Binding SpeedText}" VerticalAlignment="Center" MinWidth="48" Margin="0,0,6,0" />
+      <Button Grid.Column="7" Content="Speed +" Command="{Binding SpeedUpCommand}" />
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="*,320" Margin="0,0,0,8">
+      <Border Grid.Column="0" Background="#111" Margin="0,0,8,0">
+        <vlc:VideoView x:Name="VideoView" />
+      </Border>
+      <DockPanel Grid.Column="1">
+        <TextBlock DockPanel.Dock="Top" Text="Speaker" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+      </DockPanel>
+    </Grid>
+
+    <DataGrid Grid.Row="3"
+              x:Name="CueGrid"
+              ItemsSource="{Binding Rows}"
+              SelectedItem="{Binding Selected}"
+              AutoGenerateColumns="False"
+              CanUserReorderColumns="False"
+              CanUserSortColumns="False"
+              GridLinesVisibility="Horizontal"
+              IsReadOnly="True"
+              SelectionMode="Single"
+              Margin="0,0,0,8">
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="" Binding="{Binding Marker}" Width="28" />
+        <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="110" />
+        <DataGridTextColumn Header="End" Binding="{Binding End}" Width="110" />
+        <DataGridTemplateColumn Header="Name" Width="170">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding NameText}" Foreground="{Binding NameBrush}" Margin="4,0" VerticalAlignment="Center" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn Header="Text" Binding="{Binding Text}" Width="*" />
+        <DataGridTextColumn Header="Hint" Binding="{Binding HintName}" Width="160" />
+        <DataGridTemplateColumn Header="Confidence" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding ConfidenceText}" Foreground="{Binding ConfidenceBrush}" Margin="4,0" VerticalAlignment="Center" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+      </DataGrid.Columns>
+    </DataGrid>
+
+    <StackPanel Grid.Row="4" Spacing="6" Margin="0,0,0,8">
+      <TextBox Text="{Binding EditorText}" AcceptsReturn="True" MinHeight="44" Watermark="Raw ASS text, override tags included" />
+      <WrapPanel>
+        <Button Content="Set text" Command="{Binding SetTextCommand}" Margin="0,0,6,6" />
+        <Button Content="Set in" Command="{Binding SetInCommand}" Margin="0,0,6,6" />
+        <Button Content="Set out" Command="{Binding SetOutCommand}" Margin="0,0,6,6" />
+        <Button Content="−0.10s" Command="{Binding NudgeBackCoarseCommand}" Margin="0,0,6,6" />
+        <Button Content="−0.01s" Command="{Binding NudgeBackFineCommand}" Margin="0,0,6,6" />
+        <Button Content="+0.01s" Command="{Binding NudgeForwardFineCommand}" Margin="0,0,6,6" />
+        <Button Content="+0.10s" Command="{Binding NudgeForwardCoarseCommand}" Margin="0,0,6,6" />
+        <Button Content="Split at playhead" Command="{Binding SplitCommand}" Margin="0,0,6,6" />
+        <Button Content="Merge next" Command="{Binding MergeCommand}" Margin="0,0,6,6" />
+        <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="0,0,6,6" />
+        <Button Content="Insert" Command="{Binding InsertCommand}" Margin="0,0,6,6" />
+        <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
+      </WrapPanel>
+      <WrapPanel IsVisible="{Binding IsSpeechSelected}">
+        <ComboBox ItemsSource="{Binding Speakers}" SelectedItem="{Binding SelectedSpeaker}" MinWidth="200" Margin="0,0,6,6" PlaceholderText="Speaker" />
+        <TextBox Text="{Binding GuestText}" Watermark="Guest name" Width="140" Margin="0,0,6,6" />
+        <CheckBox Content="solo clean" IsChecked="{Binding SoloClean}" Margin="0,0,10,6" VerticalAlignment="Center" />
+        <Button Content="Confirm hint" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
+        <Button Content="Fix speaker" Command="{Binding FixCommand}" Margin="0,0,6,6" />
+        <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,12,6" />
+        <ComboBox ItemsSource="{Binding Speakers}" SelectedItem="{Binding Part2Speaker}" MinWidth="180" Margin="0,0,6,6" PlaceholderText="Split part 2" />
+        <TextBox Text="{Binding Part2Text}" Watermark="Part 2 text" Width="160" Margin="0,0,6,6" />
+        <CheckBox Content="part 2 solo" IsChecked="{Binding Part2Solo}" Margin="0,0,10,6" VerticalAlignment="Center" />
+        <Button Content="Split speakers" Command="{Binding SplitSpeakersCommand}" Margin="0,0,6,6" />
+      </WrapPanel>
+    </StackPanel>
+
+    <TextBlock Grid.Row="5" Text="{Binding Status}" TextWrapping="Wrap" />
+  </Grid>
+</Window>

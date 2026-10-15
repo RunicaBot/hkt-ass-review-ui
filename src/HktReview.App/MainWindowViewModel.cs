@@ -1,0 +1,1010 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using HktReview.Domain;
+using HktReview.IO;
+
+namespace HktReview.App;
+
+public sealed class MainWindowViewModel : Observable
+{
+    public static readonly double[] Speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+    private readonly IMediaClock _clock;
+    private readonly IShowManifestReader _manifests;
+    private readonly IAssDialogueReader _assReader;
+    private readonly ISubtitlePatchLog _patches;
+    private readonly ISpeakerHintSource _hintSource;
+    private readonly ISpeakerDecisionLog _decisionsLog;
+    private readonly SessionStore _sessions;
+
+    private readonly List<AssCue> _assCues = [];
+    private List<PatchOp> _ops = [];
+    private IReadOnlyList<SpeakerHint> _hints = [];
+    private IReadOnlyDictionary<string, SpeakerHint> _hintMap = new Dictionary<string, SpeakerHint>();
+    private IReadOnlyDictionary<string, SpeakerDecision> _decisions = new Dictionary<string, SpeakerDecision>();
+    private IReadOnlyList<EffectiveCue> _cues = [];
+    private IReadOnlySet<string> _spent = new HashSet<string>();
+    private int _speedIndex = 2;
+    private bool _restoring;
+    private bool _updatingSeek;
+    private CueRow? _lastActive;
+
+    private string? _showDirectory;
+    private ShowManifest? _manifest;
+    private string? _assPath;
+    private string? _videoPath;
+    private string _status;
+    private string _hintStatus = "Hints: absent";
+    private string? _memberWarning;
+    private string _editorText = "";
+    private string _guestText = "";
+    private string _part2Text = "";
+    private string? _selectedSpeaker;
+    private string? _part2Speaker;
+    private bool _soloClean;
+    private bool _part2Solo;
+    private CueRow? _selected;
+    private double _seekSeconds;
+    private double _durationSeconds;
+    private string _playheadText = "0:00:00.00";
+    private bool _hasVideo;
+    private bool _writesEnabled;
+    private bool _hintsDisabled;
+    private bool _isPlaying;
+    private string _detail = "Open a cue to see the hint.";
+
+    public MainWindowViewModel(
+        IMediaClock clock,
+        IShowManifestReader manifests,
+        IAssDialogueReader assReader,
+        ISubtitlePatchLog patches,
+        ISpeakerHintSource hintSource,
+        ISpeakerDecisionLog decisionsLog,
+        SessionStore sessions)
+    {
+        _clock = clock;
+        _manifests = manifests;
+        _assReader = assReader;
+        _patches = patches;
+        _hintSource = hintSource;
+        _decisionsLog = decisionsLog;
+        _sessions = sessions;
+        _status = clock.IsAvailable
+            ? "Open a feedback pack and a local LOD video."
+            : "Cue list works. Video playback is unavailable: " + clock.Error;
+
+        PlayCommand = new RelayCommand(TogglePlay, () => HasVideo);
+        SpeedDownCommand = new RelayCommand(SpeedDown);
+        SpeedUpCommand = new RelayCommand(SpeedUp);
+        PreviousCueCommand = new RelayCommand(PreviousCue);
+        NextCueCommand = new RelayCommand(NextCue);
+        SetInCommand = new RelayCommand(SetIn, () => CanTimeEdit);
+        SetOutCommand = new RelayCommand(SetOut, () => CanTimeEdit);
+        NudgeBackCoarseCommand = new RelayCommand(() => Nudge(-0.10), () => CanTimeEdit);
+        NudgeBackFineCommand = new RelayCommand(() => Nudge(-0.01), () => CanTimeEdit);
+        NudgeForwardFineCommand = new RelayCommand(() => Nudge(0.01), () => CanTimeEdit);
+        NudgeForwardCoarseCommand = new RelayCommand(() => Nudge(0.10), () => CanTimeEdit);
+        SplitCommand = new RelayCommand(SplitAtPlayhead, () => CanTimeEdit);
+        MergeCommand = new RelayCommand(MergeNext, () => HasSelection);
+        DeleteCommand = new RelayCommand(DeleteSelected, () => HasSelection);
+        InsertCommand = new RelayCommand(() => Insert(note: false), () => HasVideo && HasShow);
+        InsertNoteCommand = new RelayCommand(() => Insert(note: true), () => HasVideo && HasShow);
+        SetTextCommand = new RelayCommand(ApplyText, () => HasSelection);
+        ConfirmCommand = new RelayCommand(ConfirmHint, () => IsSpeechSelected);
+        FixCommand = new RelayCommand(FixSpeaker, () => IsSpeechSelected);
+        UnsureCommand = new RelayCommand(MarkUnsure, () => IsSpeechSelected);
+        SplitSpeakersCommand = new RelayCommand(SplitSpeakers, () => IsSpeechSelected && HasVideo);
+    }
+
+    public ObservableCollection<CueRow> Rows { get; } = [];
+
+    public ObservableCollection<string> Speakers { get; } = [];
+
+    public event EventHandler<CueRow?>? ActiveRowChanged;
+
+    public RelayCommand PlayCommand { get; }
+
+    public RelayCommand SpeedDownCommand { get; }
+
+    public RelayCommand SpeedUpCommand { get; }
+
+    public RelayCommand PreviousCueCommand { get; }
+
+    public RelayCommand NextCueCommand { get; }
+
+    public RelayCommand SetInCommand { get; }
+
+    public RelayCommand SetOutCommand { get; }
+
+    public RelayCommand NudgeBackCoarseCommand { get; }
+
+    public RelayCommand NudgeBackFineCommand { get; }
+
+    public RelayCommand NudgeForwardFineCommand { get; }
+
+    public RelayCommand NudgeForwardCoarseCommand { get; }
+
+    public RelayCommand SplitCommand { get; }
+
+    public RelayCommand MergeCommand { get; }
+
+    public RelayCommand DeleteCommand { get; }
+
+    public RelayCommand InsertCommand { get; }
+
+    public RelayCommand InsertNoteCommand { get; }
+
+    public RelayCommand SetTextCommand { get; }
+
+    public RelayCommand ConfirmCommand { get; }
+
+    public RelayCommand FixCommand { get; }
+
+    public RelayCommand UnsureCommand { get; }
+
+    public RelayCommand SplitSpeakersCommand { get; }
+
+    public string? ShowDirectory => _showDirectory;
+
+    public bool NeedsAssPick { get; private set; }
+
+    public string ShowTitle => _manifest?.Title ?? "HKT ASS Review";
+
+    public string AssLabel => _assPath ?? "No ASS";
+
+    public string VideoLabel => _videoPath ?? "No video";
+
+    public string Status
+    {
+        get => _status;
+        set => Set(ref _status, value);
+    }
+
+    public string HintStatus
+    {
+        get => _hintStatus;
+        private set => Set(ref _hintStatus, value);
+    }
+
+    public string? MemberWarning
+    {
+        get => _memberWarning;
+        private set => Set(ref _memberWarning, value);
+    }
+
+    public string EditorText
+    {
+        get => _editorText;
+        set => Set(ref _editorText, value);
+    }
+
+    public string GuestText
+    {
+        get => _guestText;
+        set => Set(ref _guestText, value);
+    }
+
+    public string Part2Text
+    {
+        get => _part2Text;
+        set => Set(ref _part2Text, value);
+    }
+
+    public string? SelectedSpeaker
+    {
+        get => _selectedSpeaker;
+        set => Set(ref _selectedSpeaker, value);
+    }
+
+    public string? Part2Speaker
+    {
+        get => _part2Speaker;
+        set => Set(ref _part2Speaker, value);
+    }
+
+    public bool SoloClean
+    {
+        get => _soloClean;
+        set => Set(ref _soloClean, value);
+    }
+
+    public bool Part2Solo
+    {
+        get => _part2Solo;
+        set => Set(ref _part2Solo, value);
+    }
+
+    public CueRow? Selected
+    {
+        get => _selected;
+        set
+        {
+            if (!Set(ref _selected, value))
+            {
+                return;
+            }
+
+            EditorText = value?.Cue.Text ?? "";
+            if (!_restoring)
+            {
+                Part2Text = "";
+                SoloClean = false;
+                Part2Solo = false;
+                Part2Speaker = value?.Hint?.RunnerUp is { Length: > 0 } runner && Speakers.Contains(runner)
+                    ? runner
+                    : null;
+            }
+
+            RefreshDetail();
+            NotifySelection();
+            if (!_restoring && value is not null && _hasVideo)
+            {
+                _clock.Seek(value.Cue.DisplayStartSeconds);
+            }
+        }
+    }
+
+    public double SeekSeconds
+    {
+        get => _seekSeconds;
+        set
+        {
+            if (!Set(ref _seekSeconds, value))
+            {
+                return;
+            }
+
+            if (!_updatingSeek && _hasVideo)
+            {
+                _clock.Seek(value);
+            }
+        }
+    }
+
+    public double DurationSeconds
+    {
+        get => _durationSeconds;
+        private set => Set(ref _durationSeconds, value);
+    }
+
+    public string PlayheadText
+    {
+        get => _playheadText;
+        private set => Set(ref _playheadText, value);
+    }
+
+    public string SpeedText => Speeds[_speedIndex].ToString("0.##", CultureInfo.InvariantCulture) + "×";
+
+    public string PlayLabel => _isPlaying ? "Pause" : "Play";
+
+    public bool HasVideo
+    {
+        get => _hasVideo;
+        private set
+        {
+            if (Set(ref _hasVideo, value))
+            {
+                NotifySelection();
+            }
+        }
+    }
+
+    public bool HasShow => _showDirectory is not null && _writesEnabled;
+
+    public bool HasSelection => _selected is not null;
+
+    public bool IsSpeechSelected => _selected is { Cue.Kind: CueKind.Speech };
+
+    public bool CanTimeEdit => HasSelection && HasVideo;
+
+    public string Detail
+    {
+        get => _detail;
+        private set => Set(ref _detail, value);
+    }
+
+    public void OpenPack(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            Status = "That folder does not exist.";
+            return;
+        }
+
+        _showDirectory = Path.GetFullPath(directory);
+        NeedsAssPick = false;
+        try
+        {
+            _manifest = _manifests.Read(_showDirectory);
+            MemberWarning = SpeakerCatalog.PairWarning(_manifest);
+            _assPath = ResolveInside(_showDirectory, _manifest.Ass);
+        }
+        catch (FileNotFoundException)
+        {
+            _manifest = null;
+            MemberWarning = "Member list is incomplete.";
+            var assFiles = Directory.GetFiles(_showDirectory, "*.ass");
+            _assPath = assFiles.Length == 1 ? assFiles[0] : null;
+            NeedsAssPick = _assPath is null;
+            Status = NeedsAssPick
+                ? "No show.json. Choose the ASS file."
+                : "No show.json. Member list is incomplete.";
+        }
+        catch (Exception ex)
+        {
+            Status = ex.Message;
+            RaiseTitles();
+            return;
+        }
+
+        RaiseTitles();
+        if (_assPath is null || !File.Exists(_assPath))
+        {
+            Status = "ASS file was not found. Cue list is closed.";
+            ClearCues();
+        }
+        else
+        {
+            LoadCues();
+        }
+
+        var video = ResolveVideo();
+        if (video is not null)
+        {
+            OpenVideo(video);
+        }
+    }
+
+    public void OpenAss(string path)
+    {
+        if (!File.Exists(path))
+        {
+            Status = "ASS file was not found.";
+            return;
+        }
+
+        _assPath = Path.GetFullPath(path);
+        _showDirectory ??= Path.GetDirectoryName(_assPath);
+        NeedsAssPick = false;
+        RaiseTitles();
+        LoadCues();
+    }
+
+    public void OpenVideo(string path)
+    {
+        if (!File.Exists(path))
+        {
+            Status = "Video file was not found. Transport stays closed.";
+            HasVideo = false;
+            return;
+        }
+
+        _videoPath = Path.GetFullPath(path);
+        RaiseTitles();
+        if (!_clock.IsAvailable)
+        {
+            HasVideo = false;
+            Status = "Video playback is unavailable. " + _clock.Error;
+            return;
+        }
+
+        _clock.Open(_videoPath);
+        _clock.SetRate(Speeds[_speedIndex]);
+        HasVideo = true;
+        PersistSession();
+        Status = "Video clock matches the ASS timeline.";
+    }
+
+    public void SyncPlayhead()
+    {
+        if (!_clock.IsAvailable)
+        {
+            return;
+        }
+
+        var position = _clock.PositionSeconds;
+        _updatingSeek = true;
+        SeekSeconds = position;
+        _updatingSeek = false;
+        DurationSeconds = Math.Max(_clock.DurationSeconds, position);
+        PlayheadText = AssClock.FromSeconds(position);
+        var playing = _clock.IsPlaying;
+        if (_isPlaying != playing)
+        {
+            _isPlaying = playing;
+            Raise(nameof(PlayLabel));
+        }
+
+        CueRow? active = null;
+        foreach (var row in Rows)
+        {
+            var inside = position >= row.Cue.DisplayStartSeconds && position < row.Cue.DisplayEndSeconds;
+            var mark = inside && active is null;
+            if (mark)
+            {
+                active = row;
+            }
+
+            row.IsActive = mark;
+        }
+
+        if (playing && !ReferenceEquals(active, _lastActive))
+        {
+            _lastActive = active;
+            ActiveRowChanged?.Invoke(this, active);
+        }
+    }
+
+    public void TogglePlay()
+    {
+        if (!HasVideo)
+        {
+            return;
+        }
+
+        if (_clock.IsPlaying)
+        {
+            _clock.Pause();
+        }
+        else
+        {
+            _clock.Play();
+        }
+
+        _isPlaying = _clock.IsPlaying;
+        Raise(nameof(PlayLabel));
+    }
+
+    private void SpeedDown() => StepSpeed(-1);
+
+    private void SpeedUp() => StepSpeed(1);
+
+    private void PreviousCue()
+    {
+        if (Rows.Count == 0)
+        {
+            return;
+        }
+
+        var position = _hasVideo ? _clock.PositionSeconds : Selected?.Cue.DisplayStartSeconds ?? 0;
+        var index = -1;
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            if (Rows[i].Cue.DisplayStartSeconds <= position + 0.001)
+            {
+                index = i;
+            }
+        }
+
+        if (index > 0)
+        {
+            Selected = Rows[index - 1];
+        }
+    }
+
+    private void NextCue()
+    {
+        var position = _hasVideo ? _clock.PositionSeconds : Selected?.Cue.DisplayEndSeconds ?? -1;
+        Selected = Rows.FirstOrDefault(row => row.Cue.DisplayStartSeconds > position + 0.001) ?? Selected;
+    }
+
+    private void SetIn()
+    {
+        if (!TryCue(time: true, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.Retime(cue, AssClock.FromSeconds(_clock.PositionSeconds), cue.DisplayEnd), "retime");
+    }
+
+    private void SetOut()
+    {
+        if (!TryCue(time: true, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.Retime(cue, cue.DisplayStart, AssClock.FromSeconds(_clock.PositionSeconds)), "retime");
+    }
+
+    private void Nudge(double delta)
+    {
+        if (!TryCue(time: true, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.Shift(cue, delta), "retime");
+    }
+
+    private void SplitAtPlayhead()
+    {
+        if (!TryCue(time: true, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.Split(cue, _clock.PositionSeconds, Part2Speaker ?? cue.Name, Part2Text), "split");
+    }
+
+    private void MergeNext()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        var index = Rows.ToList().FindIndex(row => ReferenceEquals(row.Cue, cue) || row.Cue.Identity == cue.Identity);
+        var next = index >= 0 && index + 1 < Rows.Count ? Rows[index + 1].Cue : null;
+        Commit(ReviewEditor.Merge(cue, next), "merge");
+    }
+
+    private void DeleteSelected()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.Delete(cue), "delete");
+    }
+
+    private void Insert(bool note)
+    {
+        if (_showDirectory is null || !_writesEnabled)
+        {
+            Status = "Open a show folder before editing.";
+            return;
+        }
+
+        if (!HasVideo)
+        {
+            Status = "Open a video before inserting at the playhead.";
+            return;
+        }
+
+        var name = ChosenName() ?? "";
+        Commit(
+            ReviewEditor.Insert(_cues, _spent, _clock.PositionSeconds, EditorText, name, note),
+            note ? "insert note" : "insert");
+    }
+
+    private void ApplyText()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.SetText(cue, EditorText), "set_text");
+    }
+
+    private void ConfirmHint()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        CommitSpeaker(ReviewEditor.Confirm(cue, Selected?.Hint, SoloClean), "confirm");
+    }
+
+    private void FixSpeaker()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        CommitSpeaker(ReviewEditor.Fix(cue, ChosenName(), SoloClean), "fix");
+    }
+
+    private void MarkUnsure()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        CommitSpeaker(ReviewEditor.Unsure(cue), "unsure");
+    }
+
+    private void SplitSpeakers()
+    {
+        if (!TryCue(time: true, out var cue))
+        {
+            return;
+        }
+
+        var first = ChosenName() ?? cue.Name;
+        CommitSpeaker(
+            ReviewEditor.SplitSpeakers(cue, _clock.PositionSeconds, first, SoloClean, Part2Speaker, Part2Solo, Part2Text),
+            "split");
+    }
+
+    private void Commit(EditResult result, string verb)
+    {
+        if (!result.Ok || result.Op is null)
+        {
+            Status = result.Error ?? "Edit was not written.";
+            return;
+        }
+
+        if (_showDirectory is null || !_writesEnabled)
+        {
+            Status = "Open a show folder before editing.";
+            return;
+        }
+
+        var identity = Selected?.Cue.Identity;
+        try
+        {
+            _patches.Append(_showDirectory, result.Op);
+            _ops = _patches.Read(_showDirectory).ToList();
+            var warnings = Rebuild(identity);
+            Status = warnings.Count > 0
+                ? string.Join(" ", warnings)
+                : $"Appended {verb} to {ShowPaths.SubtitlePatch}.";
+        }
+        catch (Exception ex)
+        {
+            Status = "Patch was not written. " + ex.Message;
+        }
+    }
+
+    private void CommitSpeaker(SpeakerEditResult result, string verb)
+    {
+        if (!result.Ok || result.Decision is null)
+        {
+            Status = result.Error ?? "Decision was not written.";
+            return;
+        }
+
+        if (_showDirectory is null || !_writesEnabled)
+        {
+            Status = "Open a show folder before editing.";
+            return;
+        }
+
+        var identity = Selected?.Cue.Identity;
+        try
+        {
+            _decisionsLog.Append(_showDirectory, result.Decision);
+            if (result.Patch is not null)
+            {
+                _patches.Append(_showDirectory, result.Patch);
+            }
+
+            _ops = _patches.Read(_showDirectory).ToList();
+            _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
+            var warnings = Rebuild(identity);
+            Status = warnings.Count > 0
+                ? string.Join(" ", warnings)
+                : $"Appended {verb} to {ShowPaths.SpeakerDecisions}.";
+        }
+        catch (Exception ex)
+        {
+            Status = "The decision was not written. " + ex.Message;
+        }
+    }
+
+    private void LoadCues()
+    {
+        if (_assPath is null || _showDirectory is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _assCues.Clear();
+            _assCues.AddRange(_assReader.Read(_assPath));
+        }
+        catch (Exception ex)
+        {
+            Status = ex.Message;
+            ClearCues();
+            return;
+        }
+
+        _writesEnabled = true;
+        try
+        {
+            _ops = _patches.Read(_showDirectory).ToList();
+        }
+        catch (Exception ex)
+        {
+            _ops = [];
+            _writesEnabled = false;
+            Status = ex.Message + " Edits are paused until the patch file is fixed.";
+        }
+
+        _hintsDisabled = false;
+        try
+        {
+            _hints = _hintSource.Load(_showDirectory);
+        }
+        catch (HintFormatException ex)
+        {
+            _hints = [];
+            _hintsDisabled = true;
+            HintStatus = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            _hints = [];
+            _hintsDisabled = true;
+            HintStatus = "Hints disabled. " + ex.Message;
+        }
+
+        try
+        {
+            _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
+        }
+        catch (Exception ex)
+        {
+            _decisions = new Dictionary<string, SpeakerDecision>();
+            Status = ex.Message;
+        }
+
+        var warnings = Rebuild(Selected?.Cue.Identity);
+        if (_writesEnabled && warnings.Count > 0)
+        {
+            Status = string.Join(" ", warnings);
+        }
+        else if (_writesEnabled && !NeedsAssPick)
+        {
+            Status = $"Loaded {_cues.Count} cues. ASS is read-only.";
+        }
+
+        NotifySelection();
+    }
+
+    private IReadOnlyList<string> Rebuild(string? reselect)
+    {
+        var fold = CueFold.Apply(_assCues, _ops);
+        _cues = fold.Cues;
+        _spent = fold.SpentIdentities;
+        var join = HintJoin.Index(_hints, fold.Cues);
+        _hintMap = join.ByCanonicalStart;
+        if (!_hintsDisabled)
+        {
+            HintStatus = DescribeHints(_hints.Count, join.DuplicateCount, join.UnmatchedCount);
+        }
+
+        RefreshSpeakers();
+        _restoring = true;
+        Rows.Clear();
+        foreach (var cue in fold.Cues)
+        {
+            Rows.Add(new CueRow(cue, HintJoin.ForCue(_hintMap, cue)));
+        }
+
+        Selected = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
+        _restoring = false;
+        RefreshDetail();
+        _lastActive = null;
+        return fold.Warnings;
+    }
+
+    private void RefreshSpeakers()
+    {
+        var keep = SelectedSpeaker;
+        var names = SpeakerCatalog.PickerEntries(_manifest, _assCues.Select(cue => cue.Name));
+        Speakers.Clear();
+        foreach (var name in names)
+        {
+            Speakers.Add(name);
+        }
+
+        SelectedSpeaker = keep is not null && Speakers.Contains(keep) ? keep : null;
+    }
+
+    private void RefreshDetail()
+    {
+        if (Selected is null)
+        {
+            Detail = "Select a cue.";
+            return;
+        }
+
+        var cue = Selected.Cue;
+        var lines = new List<string>
+        {
+            $"{cue.DisplayStart}–{cue.DisplayEnd}  {cue.Style}  Name: {(cue.NameMissing ? "(no name)" : cue.Name)}",
+        };
+        if (Selected.Hint is { } hint)
+        {
+            lines.Add($"Hint: {hint.HintName} ({hint.Confidence.ToString().ToLowerInvariant()})");
+            if (!string.IsNullOrWhiteSpace(hint.RunnerUp))
+            {
+                lines.Add("Runner-up: " + hint.RunnerUp);
+            }
+
+            if (!string.IsNullOrWhiteSpace(hint.JaText))
+            {
+                lines.Add("JA: " + hint.JaText);
+            }
+
+            lines.Add(FormattableString.Invariant($"cos {hint.TopCos:0.###}   margin {hint.Margin:0.###}"));
+            lines.Add($"segment {hint.Segment}   current tag {hint.CurrentTag}");
+        }
+        else
+        {
+            lines.Add("No hint for this cue.");
+        }
+
+        var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        lines.Add(decision is null
+            ? "No speaker decision yet."
+            : "Latest decision: " + Describe(decision));
+        if (!string.IsNullOrWhiteSpace(MemberWarning))
+        {
+            lines.Add(MemberWarning);
+        }
+
+        Detail = string.Join('\n', lines);
+    }
+
+    private static string Describe(SpeakerDecision decision)
+    {
+        var solo = decision.SoloClean == true ? ", solo" : "";
+        return decision.Action switch
+        {
+            SpeakerAction.Confirm => $"confirm {decision.Name}{solo}",
+            SpeakerAction.Fix => $"fix {decision.Name}{solo}",
+            SpeakerAction.Unsure => "unsure",
+            SpeakerAction.Split => "split " + string.Join(" | ", decision.Parts?.Select(part => part.Name) ?? []),
+            _ => decision.Action.ToString(),
+        };
+    }
+
+    private static string DescribeHints(int count, int duplicate, int unmatched)
+    {
+        if (count == 0)
+        {
+            return "Hints: absent";
+        }
+
+        var text = $"Hints: {count} loaded";
+        if (duplicate > 0)
+        {
+            text += $", {duplicate} duplicate";
+        }
+
+        if (unmatched > 0)
+        {
+            text += $", {unmatched} unmatched";
+        }
+
+        return text;
+    }
+
+    private void ClearCues()
+    {
+        _assCues.Clear();
+        _ops = [];
+        _cues = [];
+        _writesEnabled = false;
+        _restoring = true;
+        Rows.Clear();
+        Selected = null;
+        _restoring = false;
+        NotifySelection();
+    }
+
+    private string? ResolveVideo()
+    {
+        if (_showDirectory is null)
+        {
+            return null;
+        }
+
+        if (_manifest?.Video is { Length: > 0 } video)
+        {
+            var path = ResolveInside(_showDirectory, video);
+            if (File.Exists(path))
+            {
+                return path;
+            }
+        }
+
+        var session = _sessions.Load(_showDirectory);
+        if (session is null)
+        {
+            return null;
+        }
+
+        var index = Array.IndexOf(Speeds, session.Speed);
+        if (index >= 0)
+        {
+            _speedIndex = index;
+            _clock.SetRate(Speeds[_speedIndex]);
+            Raise(nameof(SpeedText));
+        }
+
+        return session.Video is not null && File.Exists(session.Video) ? session.Video : null;
+    }
+
+    private void StepSpeed(int delta)
+    {
+        var next = Math.Clamp(_speedIndex + delta, 0, Speeds.Length - 1);
+        if (next == _speedIndex)
+        {
+            return;
+        }
+
+        _speedIndex = next;
+        _clock.SetRate(Speeds[_speedIndex]);
+        Raise(nameof(SpeedText));
+        PersistSession();
+    }
+
+    private void PersistSession()
+    {
+        if (_showDirectory is null)
+        {
+            return;
+        }
+
+        _sessions.Save(_showDirectory, _videoPath, Speeds[_speedIndex]);
+    }
+
+    private bool TryCue(bool time, out EffectiveCue cue)
+    {
+        if (_selected is null)
+        {
+            cue = null!;
+            Status = "Select a cue.";
+            return false;
+        }
+
+        if (time && !HasVideo)
+        {
+            cue = null!;
+            Status = "Open a video to use the playhead.";
+            return false;
+        }
+
+        cue = _selected.Cue;
+        return true;
+    }
+
+    private string? ChosenName() => SpeakerCatalog.GuestName(GuestText) ?? SelectedSpeaker;
+
+    private void NotifySelection()
+    {
+        Raise(nameof(HasShow));
+        Raise(nameof(HasSelection));
+        Raise(nameof(IsSpeechSelected));
+        Raise(nameof(CanTimeEdit));
+        PlayCommand.RaiseCanExecuteChanged();
+        SetInCommand.RaiseCanExecuteChanged();
+        SetOutCommand.RaiseCanExecuteChanged();
+        NudgeBackCoarseCommand.RaiseCanExecuteChanged();
+        NudgeBackFineCommand.RaiseCanExecuteChanged();
+        NudgeForwardFineCommand.RaiseCanExecuteChanged();
+        NudgeForwardCoarseCommand.RaiseCanExecuteChanged();
+        SplitCommand.RaiseCanExecuteChanged();
+        MergeCommand.RaiseCanExecuteChanged();
+        DeleteCommand.RaiseCanExecuteChanged();
+        InsertCommand.RaiseCanExecuteChanged();
+        InsertNoteCommand.RaiseCanExecuteChanged();
+        SetTextCommand.RaiseCanExecuteChanged();
+        ConfirmCommand.RaiseCanExecuteChanged();
+        FixCommand.RaiseCanExecuteChanged();
+        UnsureCommand.RaiseCanExecuteChanged();
+        SplitSpeakersCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RaiseTitles()
+    {
+        Raise(nameof(ShowTitle));
+        Raise(nameof(AssLabel));
+        Raise(nameof(VideoLabel));
+    }
+
+    private static string ResolveInside(string root, string path) =>
+        Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
+}

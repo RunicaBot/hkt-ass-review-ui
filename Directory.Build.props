@@ -4,4 +4,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Avalonia.Desktop 11.3 pulls Tmds.DBus.Protocol 0.21.2 (GHSA-xrw6-gwf8-vvr9). The fixed 0.9x line is not API-compatible with that Avalonia build. -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-xrw6-gwf8-vvr9" />
+  </ItemGroup>
 </Project>

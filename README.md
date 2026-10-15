@@ -1,39 +1,52 @@
 # hkt-ass-review-ui
 
-Local review UI for one HKT48 show: play a LOD video, read an English ASS, edit cues, and write decisions to patch files. The ASS stays untouched. Subtitleist merges the subtitle patch. The diarizer reads the speaker log.
+Local review UI for one HKT48 show. Open a feedback pack and a LOD video, play on the same clock as the English ASS, and edit cues. The ASS file stays unchanged. Edits append to `review_decisions.jsonl`. Speaker decisions append to `review/speaker_decisions.jsonl`.
 
-This repository is the **plan and solution skeleton**. It does not play video or edit cues yet. The product contract is [SPEC.md](SPEC.md).
+The contract is [SPEC.md](SPEC.md).
 
-## Open and build
+## Run
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download), then from this directory:
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download). Windows and macOS builds pull the matching LibVLC native package when you build on that OS. On Linux, install the shared library and the video-output plugins:
 
 ```bash
-dotnet build HktReview.slnx
+sudo apt install libvlc-dev vlc-plugin-base vlc-plugin-video-output
+```
+
+`libvlc-dev` supplies `libvlc.so`, which LibVLCSharp loads. `vlc-plugin-video-output` draws the picture.
+
+From this directory:
+
+```bash
 dotnet run --project src/HktReview.App
 ```
 
-`dotnet run` prints the planned window surfaces, the patch paths, and the speaker pairs that must stay distinct, then exits. It does not open a window.
+You can also pass a pack and a video:
 
-Open `HktReview.slnx` in an IDE that supports XML solution files (current .NET SDK, Visual Studio, or Rider).
+```bash
+dotnet run --project src/HktReview.App -- path/to/show path/to/video.mp4
+```
+
+`dotnet test` checks the ASS reader, the patch fold, both logs, and a view-model pass. Those tests do not rewrite `samples/one-show`.
+
+## What the window does
+
+- **Open pack** chooses the show folder (`show.json`, the ASS, optional `diarization/speaker_hints.tsv` and `.json`).
+- **Open video** chooses the local LOD file. The transport clock is that file. There is no separate offset.
+- The cue list shows Start, End, Name, raw Text, hint, and confidence on every row. Click a row to seek.
+- Speed steps are 0.5×, 0.75×, 1×, 1.25×, 1.5×, and 2×.
+- **Set text**, **Set in**, **Set out**, nudge ±0.10 s / ±0.01 s, **Split at playhead**, **Merge next**, **Delete**, **Insert**, and **Insert note** append to `<show>/review_decisions.jsonl`.
+- **Confirm hint**, **Fix speaker**, **Unsure**, and **Split speakers** append to `<show>/review/speaker_decisions.jsonl`. Confirm, fix, and split also append the matching subtitle op. `solo clean` is only on the speaker log.
+- The picker lists `show.json` members, then Crowd, All, and Unknown, plus a Guest box. Kokoha Eguchi and Kokoha Fujino stay separate, as do Yuka Akiyoshi and Yuka Eura.
+
+The ASS path is marked read-only. Nothing in the app opens it for writing.
 
 ## Layout
 
 ```
-HktReview.slnx
-SPEC.md                          product contract
-src/HktReview.Domain             cues, patch ops, hints, decisions
-src/HktReview.IO                 file-path and reader/writer contracts (stubs)
-src/HktReview.App                console stub listing the future shell
-samples/one-show                 tiny feedback pack (no video)
+src/HktReview.Domain     cues, fold, edit records
+src/HktReview.IO         readers and append-only logs
+src/HktReview.App        Avalonia + LibVLC window
+samples/one-show         tiny pack, no video and no decision logs
 ```
 
-The implementation host is an Avalonia 11.3+ desktop app using LibVLCSharp.Avalonia 3.10.x. Those packages are not referenced yet. `HktReview.Domain` and `HktReview.IO` stay free of UI types so a later local web host can reuse them.
-
-## Sample pack
-
-[`samples/one-show`](samples/one-show) shows the feedback-pack shape: `show.json`, an English ASS, and `diarization/speaker_hints.tsv` with a JSON twin. Bind a local video yourself when the player exists. The sample has no `review_decisions.jsonl` and no `review/speaker_decisions.jsonl`; the app creates those when a reviewer acts.
-
-## Status
-
-Planning only. The next implementation step is the read path (ASS, `show.json`, hints, in-memory patch fold) against the sample pack, still without a window.
+HKT Loremaster is out of this version. A later build may show read-only glossary hints. It will not write lore.

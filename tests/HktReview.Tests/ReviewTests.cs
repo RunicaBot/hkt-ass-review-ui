@@ -1,0 +1,365 @@
+using System.Text.Json;
+using HktReview.App;
+using HktReview.Domain;
+using HktReview.IO;
+using Xunit;
+
+namespace HktReview.Tests;
+
+public class ReviewTests
+{
+    [Fact]
+    public void ParsesSampleAssWithoutRewritingIt()
+    {
+        var assPath = Path.Combine(RepoRoot(), "samples", "one-show", "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        var cues = new AssDialogueReader().Read(assPath);
+
+        Assert.Equal(5, cues.Count);
+        Assert.Equal("Hello, everyone.", cues[0].Text);
+        Assert.Equal("Kokoha Eguchi", cues[0].Name);
+        Assert.Equal(@"{\i1}Over here.{\i0}", cues[1].Text);
+        Assert.Equal(CueKind.Note, cues[2].Kind);
+        Assert.Equal(@"{\an8}Top note", cues[2].Text);
+        Assert.Equal(CueKind.Speech, cues[3].Kind);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+    }
+
+    [Fact]
+    public void CanonicalTimesMatchAcrossPadding()
+    {
+        Assert.True(AssClock.SameInstant("00:00:01.00", "0:00:01.00"));
+        Assert.Equal("0:00:01.20", AssClock.FromSeconds(1.2));
+        Assert.Equal("1:02:03.40", AssClock.Canonical("1:02:03.40"));
+        Assert.Equal(62.3, AssClock.ToSeconds("0:01:02.30"), 3);
+    }
+
+    [Fact]
+    public void RetimeKeepsIdentityAndLaterTextCarriesOldStart()
+    {
+        var cue = Only("0:00:01.00", "0:00:03.20", "Kokoha Eguchi", "Hello, everyone.");
+        var shifted = ReviewEditor.Shift(cue, 0.10);
+        Assert.True(shifted.Ok);
+        Assert.Equal("0:00:01.00", shifted.Op!.Start);
+        Assert.Equal("0:00:01.00", shifted.Op.OldStart);
+        Assert.Equal("0:00:01.10", shifted.Op.NewStart);
+
+        var folded = CueFold.Apply([Sample(cue)], [shifted.Op]).Cues[0];
+        Assert.Equal("0:00:01.00", folded.Identity);
+        Assert.Equal("0:00:01.10", folded.DisplayStart);
+        Assert.True(folded.WasRetimed);
+
+        var text = ReviewEditor.SetText(folded, "Hello, everyone.");
+        Assert.Equal("0:00:01.00", text.Op!.OldStart);
+        Assert.Equal("Default", text.Op.Style);
+        Assert.Contains(@"", text.Op.Text);
+    }
+
+    [Fact]
+    public void MergeSplitDeleteAndInsertFollowThePatchRules()
+    {
+        var cues = new AssDialogueReader().Read(Path.Combine(RepoRoot(), "samples", "one-show", "sample.en.ass"));
+        var live = CueFold.Apply(cues, []).Cues;
+        var merge = ReviewEditor.Merge(live[0], live[1]);
+        Assert.Equal(live[1].Identity, merge.Op!.WithStart);
+        Assert.Contains("Hello, everyone.", merge.Op.Text);
+        Assert.Contains(@"{\i1}Over here.{\i0}", merge.Op.Text);
+
+        var merged = CueFold.Apply(cues, [merge.Op]);
+        Assert.DoesNotContain(merged.Cues, cue => cue.Identity == live[1].Identity);
+        Assert.Equal(4, merged.Cues.Count);
+
+        var splitTarget = merged.Cues.Single(cue => cue.Identity == "0:00:08.00");
+        var split = ReviewEditor.Split(splitTarget, 9, "Yuka Eura", "From the right.");
+        Assert.True(split.Ok);
+        var splitFold = CueFold.Apply(cues, [merge.Op, split.Op!]);
+        var parts = splitFold.Cues.Where(cue => cue.DisplayStartSeconds >= 8 && cue.DisplayStartSeconds < 10).ToList();
+        Assert.Equal(2, parts.Count);
+        Assert.Equal("0:00:08.00", parts[0].Identity);
+        Assert.Equal("0:00:09.00", parts[1].Identity);
+
+        var deleted = ReviewEditor.Delete(splitFold.Cues.Single(cue => cue.Kind == CueKind.Note));
+        var afterDelete = CueFold.Apply(cues, [merge.Op, split.Op!, deleted.Op!]);
+        Assert.DoesNotContain(afterDelete.Cues, cue => cue.Kind == CueKind.Note);
+        var again = new PatchOp { Op = PatchOpKind.SetText, Start = deleted.Op!.Start, Text = "nope" };
+        var warned = CueFold.Apply(cues, [merge.Op, split.Op!, deleted.Op, again]);
+        Assert.Contains(warned.Warnings, warning => warning.Contains(deleted.Op.Start, StringComparison.Ordinal));
+
+        var insert = ReviewEditor.Insert(afterDelete.Cues, afterDelete.SpentIdentities, 12, "Cheer.", "Crowd", note: false);
+        Assert.True(insert.Ok);
+        Assert.Equal("0:00:12.00", insert.Op!.Start);
+        Assert.Null(insert.Op.OldStart);
+        var shown = CueFold.Apply(cues, [merge.Op, split.Op!, deleted.Op, insert.Op]).Cues;
+        Assert.Contains(shown, cue => cue.Identity == "0:00:12.00");
+        var collision = ReviewEditor.Insert(shown, afterDelete.SpentIdentities, 12, "Again", "Crowd", note: false);
+        Assert.False(collision.Ok);
+    }
+
+    [Fact]
+    public void AppendIsJsonlAndLeavesTheAssUntouched()
+    {
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        var reader = new AssDialogueReader();
+        var cues = reader.Read(assPath);
+        var log = new SubtitlePatchLog();
+        var first = CueFold.Apply(cues, []).Cues[0];
+        log.Append(directory, ReviewEditor.SetSpeaker(first, "Kokoha Fujino").Op!);
+        log.Append(directory, ReviewEditor.SetText(first, "Hello, everyone.").Op!);
+
+        var patchPath = Path.Combine(directory, "review_decisions.jsonl");
+        var lines = File.ReadAllLines(patchPath);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("{\"op\":\"set_speaker\"", lines[0]);
+        Assert.Contains("\"name\":\"Kokoha Fujino\"", lines[0]);
+        Assert.StartsWith("{\"op\":\"set_text\"", lines[1]);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+
+        var arrayDir = CopySample();
+        File.WriteAllText(
+            Path.Combine(arrayDir, "review_decisions.jsonl"),
+            "[{\"op\":\"delete\",\"start\":\"0:00:05.00\"}]");
+        var folded = CueFold.Apply(reader.Read(Path.Combine(arrayDir, "sample.en.ass")), new SubtitlePatchLog().Read(arrayDir));
+        Assert.DoesNotContain(folded.Cues, cue => cue.Identity == "0:00:05.00");
+    }
+
+    [Fact]
+    public void SpeakerActionsAppendAndDoNotRewriteAss()
+    {
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        var cues = CueFold.Apply(new AssDialogueReader().Read(assPath), []).Cues;
+        var hints = new SpeakerHintSource().Load(directory);
+        var join = HintJoin.Index(hints, cues);
+        var cue = cues[0];
+        var hint = HintJoin.ForCue(join.ByCanonicalStart, cue);
+        var confirm = ReviewEditor.Confirm(cue, hint, soloClean: false);
+        Assert.Equal(SpeakerAction.Confirm, confirm.Decision!.Action);
+        Assert.Equal("Kokoha Fujino", confirm.Decision.Name);
+        Assert.Equal(PatchOpKind.SetSpeaker, confirm.Patch!.Op);
+
+        var decisions = new SpeakerDecisionLog();
+        var patches = new SubtitlePatchLog();
+        decisions.Append(directory, confirm.Decision);
+        patches.Append(directory, confirm.Patch);
+        decisions.Append(directory, ReviewEditor.Unsure(cues[4]).Decision!);
+        decisions.Append(directory, ReviewEditor.Fix(cues[4], "Yuka Eura", soloClean: true).Decision!);
+
+        var latest = SpeakerDecisions.LatestByCue(decisions.Read(directory));
+        Assert.Equal(SpeakerAction.Fix, SpeakerDecisions.ForCue(latest, cues[4].Identity)!.Action);
+        Assert.True(SpeakerDecisions.ForCue(latest, cues[4].Identity)!.SoloClean);
+        var unsureLine = File.ReadAllLines(Path.Combine(directory, "review", "speaker_decisions.jsonl"))[1];
+        Assert.DoesNotContain("solo_clean", unsureLine);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+    }
+
+    [Fact]
+    public void PickerKeepsKokohaAndYukaPairsDistinct()
+    {
+        var manifest = new ShowManifestReader().Read(Path.Combine(RepoRoot(), "samples", "one-show"));
+        var entries = SpeakerCatalog.PickerEntries(manifest, []);
+
+        Assert.Contains("Kokoha Eguchi", entries);
+        Assert.Contains("Kokoha Fujino", entries);
+        Assert.Contains("Yuka Akiyoshi", entries);
+        Assert.Contains("Yuka Eura", entries);
+        Assert.Contains("Crowd", entries);
+        Assert.Contains("All", entries);
+        Assert.Contains("Unknown", entries);
+        Assert.DoesNotContain("Member", entries);
+        Assert.DoesNotContain("Note", entries);
+        Assert.Null(SpeakerCatalog.PairWarning(manifest));
+        Assert.Equal("Guest:MC", SpeakerCatalog.GuestName("MC"));
+        Assert.Equal("Guest:MC", SpeakerCatalog.GuestName("Guest:MC"));
+    }
+
+    [Fact]
+    public void LoadsHintsFromJsonAndFallsBackToTsv()
+    {
+        var directory = CopySample();
+        var hints = new SpeakerHintSource().Load(directory);
+        Assert.Equal(2, hints.Count);
+        Assert.Equal(HintConfidence.Medium, hints[0].Confidence);
+        Assert.Equal("こんにちは", hints[0].JaText);
+
+        File.WriteAllText(Path.Combine(directory, "diarization", "speaker_hints.json"), "{not json");
+        var fromTsv = new SpeakerHintSource().Load(directory);
+        Assert.Equal("Kokoha Fujino", fromTsv[0].HintName);
+
+        var numberDir = CopySample();
+        File.Delete(Path.Combine(numberDir, "diarization", "speaker_hints.tsv"));
+        File.WriteAllText(
+            Path.Combine(numberDir, "diarization", "speaker_hints.json"),
+            """[{"start":"0:00:01.00","end":"0:00:02.00","segment":7,"current_tag":"A","ja_text":"x","hint_name":"Kokoha Eguchi","confidence":"high"}]""");
+        var numeric = new SpeakerHintSource().Load(numberDir);
+        Assert.Equal("7", numeric[0].Segment);
+
+        var broken = CopySample();
+        File.WriteAllText(Path.Combine(broken, "diarization", "speaker_hints.tsv"), "start\tend\n0:00:01.00\t0:00:02.00\n");
+        File.Delete(Path.Combine(broken, "diarization", "speaker_hints.json"));
+        var error = Assert.Throws<HintFormatException>(() => new SpeakerHintSource().Load(broken));
+        Assert.Equal("segment", error.Column);
+    }
+
+    [Fact]
+    public void InsertNoteKeepsAn8AndRefusesASpentStart()
+    {
+        var cue = Only("0:00:01.00", "0:00:02.00", "Crowd", "Hi");
+        var note = ReviewEditor.Insert([], new HashSet<string>(), 3, "Top", "Ignored", note: true);
+        Assert.Equal("Note", note.Op!.Name);
+        Assert.Equal("Note", note.Op.Style);
+        Assert.StartsWith(@"{\an8}", note.Op.Text);
+
+        var deleted = ReviewEditor.Delete(cue);
+        var spent = CueFold.Apply([Sample(cue)], [deleted.Op!]);
+        var reuse = ReviewEditor.Insert(spent.Cues, spent.SpentIdentities, 1, "Again", "Crowd", note: false);
+        Assert.False(reuse.Ok);
+    }
+
+    [Fact]
+    public void PatchRoundTripUsesSnakeCaseOpNames()
+    {
+        var op = new PatchOp
+        {
+            Op = PatchOpKind.Retime,
+            Start = "0:00:01.00",
+            OldStart = "0:00:01.00",
+            NewStart = "0:00:01.20",
+            NewEnd = "0:00:03.40",
+        };
+        var json = JsonSerializer.Serialize(op, ReviewJson.Options);
+        Assert.Contains("\"op\":\"retime\"", json);
+        Assert.Contains("\"old_start\":\"0:00:01.00\"", json);
+        var read = JsonSerializer.Deserialize<PatchOp>(json, ReviewJson.Options);
+        Assert.Equal(PatchOpKind.Retime, read!.Op);
+    }
+
+    [Fact]
+    public void ViewModelAppendsEditsWithoutTouchingAss()
+    {
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        var clock = new FakeClock { PositionSeconds = 1.5, DurationSeconds = 12 };
+        var view = new MainWindowViewModel(
+            clock,
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(directory, "session.json")));
+
+        view.OpenPack(directory);
+        var video = Path.Combine(directory, "lod.mp4");
+        File.WriteAllBytes(video, [0]);
+        view.OpenVideo(video);
+        Assert.Equal(5, view.Rows.Count);
+        Assert.Contains("Kokoha Eguchi", view.Speakers);
+        Assert.Contains("Kokoha Fujino", view.Speakers);
+        Assert.Contains("Yuka Akiyoshi", view.Speakers);
+        Assert.Contains("Yuka Eura", view.Speakers);
+        Assert.Equal("Hints: 2 loaded", view.HintStatus);
+
+        view.Selected = view.Rows[0];
+        Assert.Equal(1, clock.PositionSeconds);
+        view.EditorText = "Hello, everyone!";
+        view.SetTextCommand.Execute(null);
+        Assert.Equal("Hello, everyone!", view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").Text);
+
+        view.Selected = view.Rows.Single(row => row.Cue.Identity == "0:00:08.00");
+        view.SelectedSpeaker = "Yuka Eura";
+        view.SoloClean = true;
+        view.FixCommand.Execute(null);
+        Assert.Equal("Yuka Eura", view.Rows.Single(row => row.Cue.Identity == "0:00:08.00").Cue.Name);
+
+        view.Selected = view.Rows[0];
+        view.ConfirmCommand.Execute(null);
+        Assert.Equal("Kokoha Fujino", view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").Cue.Name);
+
+        var patch = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch));
+        var decisions = File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+        Assert.Contains("\"op\":\"set_text\"", patch);
+        Assert.Contains("\"op\":\"set_speaker\"", patch);
+        Assert.Contains("\"action\":\"fix\"", decisions);
+        Assert.Contains("\"solo_clean\":true", decisions);
+        Assert.Contains("Yuka Eura", decisions);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+    }
+
+    private static EffectiveCue Only(string start, string end, string name, string text) =>
+        CueFold.Apply([Sample(start, end, name, text)], []).Cues[0];
+
+    private static AssCue Sample(EffectiveCue cue) =>
+        Sample(cue.Identity, cue.DisplayEnd, cue.Name, cue.Text, cue.Style);
+
+    private static AssCue Sample(string start, string end, string name, string text, string style = "Default") =>
+        new(0, start, end, style, name, 0, 0, 0, "", text, style == "Note" ? CueKind.Note : CueKind.Speech);
+
+    private static string CopySample()
+    {
+        var source = Path.Combine(RepoRoot(), "samples", "one-show");
+        var destination = Path.Combine(Path.GetTempPath(), "hkt-review-tests", Guid.NewGuid().ToString("N"));
+        CopyTree(source, destination);
+        return destination;
+    }
+
+    private static void CopyTree(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var directory in Directory.GetDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(directory.Replace(source, destination));
+        }
+
+        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            File.Copy(file, file.Replace(source, destination));
+        }
+    }
+
+    private sealed class FakeClock : IMediaClock
+    {
+        public bool IsAvailable => true;
+
+        public string? Error => null;
+
+        public bool IsPlaying { get; private set; }
+
+        public double PositionSeconds { get; set; }
+
+        public double DurationSeconds { get; set; }
+
+        public void Open(string path)
+        {
+        }
+
+        public void Play() => IsPlaying = true;
+
+        public void Pause() => IsPlaying = false;
+
+        public void Seek(double seconds) => PositionSeconds = seconds;
+
+        public void SetRate(double rate)
+        {
+        }
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "HktReview.slnx")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not find the repo root.");
+    }
+}

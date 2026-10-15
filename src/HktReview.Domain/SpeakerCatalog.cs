@@ -1,0 +1,101 @@
+namespace HktReview.Domain;
+
+/// <summary>
+/// Speaker picker entries. Full names are kept as separate rows, including
+/// the Kokoha pair and the Yuka pair.
+/// </summary>
+public static class SpeakerCatalog
+{
+    public static readonly string[] Buckets = ["Crowd", "All", "Unknown"];
+
+    public static IReadOnlyList<string> PickerEntries(ShowManifest? manifest, IEnumerable<string> cueNames)
+    {
+        var entries = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return;
+            }
+
+            var trimmed = name.Trim();
+            if (seen.Add(trimmed))
+            {
+                entries.Add(trimmed);
+            }
+        }
+
+        if (manifest is not null)
+        {
+            foreach (var member in manifest.Members)
+            {
+                Add(member.Name);
+            }
+        }
+        else
+        {
+            foreach (var name in cueNames)
+            {
+                if (name is "Crowd" or "All" or "Unknown" or "Member" or "Note")
+                {
+                    continue;
+                }
+
+                if (name.StartsWith("Guest:", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                Add(name);
+            }
+        }
+
+        foreach (var bucket in Buckets)
+        {
+            Add(bucket);
+        }
+
+        return entries;
+    }
+
+    public static string? PairWarning(ShowManifest? manifest)
+    {
+        if (manifest is null)
+        {
+            return null;
+        }
+
+        var warnings = new List<string>();
+        foreach (var pair in DistinctSpeakerPairs.All)
+        {
+            var present = manifest.Members
+                .Where(member => pair.Speakers.Any(speaker => speaker.Japanese == member.Ja))
+                .ToList();
+            if (present.Count < 2)
+            {
+                continue;
+            }
+
+            var distinctNames = present.Select(member => member.Name).Distinct(StringComparer.Ordinal).Count();
+            if (distinctNames < 2)
+            {
+                warnings.Add($"{pair.GivenName} pair shares one English name");
+            }
+        }
+
+        return warnings.Count == 0 ? null : string.Join("; ", warnings) + ".";
+    }
+
+    public static string? GuestName(string? typed)
+    {
+        if (string.IsNullOrWhiteSpace(typed))
+        {
+            return null;
+        }
+
+        var value = typed.Trim();
+        return value.StartsWith("Guest:", StringComparison.Ordinal) ? value : "Guest:" + value;
+    }
+}
