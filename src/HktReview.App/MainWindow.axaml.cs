@@ -244,13 +244,26 @@ public partial class MainWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || e.Key != Key.Space || e.Source is TextBox)
+        if (e.Handled || e.Source is TextBox or ComboBox)
         {
             return;
         }
 
-        _viewModel.TogglePlay();
-        e.Handled = true;
+        switch (e.Key)
+        {
+            case Key.Space:
+                _viewModel.TogglePlay();
+                e.Handled = true;
+                break;
+            case Key.C:
+                _viewModel.ConfirmCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.S:
+                _viewModel.ToggleSoloClean();
+                e.Handled = true;
+                break;
+        }
     }
 
     protected override void OnClosed(EventArgs e)

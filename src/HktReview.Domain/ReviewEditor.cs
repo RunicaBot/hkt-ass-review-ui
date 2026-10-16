@@ -197,10 +197,10 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("This cue has no hint to confirm.");
         }
 
-        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, parts: null);
+        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, hint);
     }
 
-    public static SpeakerEditResult Fix(EffectiveCue cue, string? name, bool soloClean)
+    public static SpeakerEditResult Fix(EffectiveCue cue, string? name, bool soloClean, SpeakerHint? hint = null)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -212,10 +212,10 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("Pick a speaker.");
         }
 
-        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, parts: null);
+        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, hint);
     }
 
-    public static SpeakerEditResult Unsure(EffectiveCue cue)
+    public static SpeakerEditResult Unsure(EffectiveCue cue, SpeakerHint? hint = null)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -227,6 +227,9 @@ public static class ReviewEditor
             {
                 Action = SpeakerAction.Unsure,
                 CueStart = cue.Identity,
+                CueEnd = EndOf(cue),
+                HintWas = hint?.HintName,
+                ConfidenceWas = hint?.Confidence,
                 At = Stamp(),
             },
             Patch: null,
@@ -240,7 +243,8 @@ public static class ReviewEditor
         bool firstSolo,
         string? secondName,
         bool secondSolo,
-        string? secondText)
+        string? secondText,
+        SpeakerHint? hint = null)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -269,21 +273,24 @@ public static class ReviewEditor
         {
             Action = SpeakerAction.Split,
             CueStart = cue.Identity,
+            CueEnd = EndOf(cue),
+            HintWas = hint?.HintName,
+            ConfidenceWas = hint?.Confidence,
             Parts =
             [
                 new SpeakerPart
                 {
                     Start = first.Start,
                     End = at,
-                    Name = firstName.Trim(),
-                    SoloClean = firstSolo,
+                    Speaker = firstName.Trim(),
+                    SoloClean = SpeakerCatalog.AllowsSeed(firstName) && firstSolo,
                 },
                 new SpeakerPart
                 {
                     Start = second.Start,
                     End = second.End,
-                    Name = secondName.Trim(),
-                    SoloClean = secondSolo,
+                    Speaker = secondName.Trim(),
+                    SoloClean = SpeakerCatalog.AllowsSeed(secondName) && secondSolo,
                 },
             ],
             At = Stamp(),
@@ -305,7 +312,7 @@ public static class ReviewEditor
         SpeakerAction action,
         string name,
         bool soloClean,
-        IReadOnlyList<SpeakerPart>? parts)
+        SpeakerHint? hint)
     {
         var spoken = SetSpeaker(cue, name);
         return new SpeakerEditResult(
@@ -313,14 +320,19 @@ public static class ReviewEditor
             {
                 Action = action,
                 CueStart = cue.Identity,
-                Name = name,
-                SoloClean = soloClean,
-                Parts = parts,
+                CueEnd = EndOf(cue),
+                Speaker = name,
+                SoloClean = SpeakerCatalog.AllowsSeed(name) && soloClean,
+                HintWas = hint?.HintName,
+                ConfidenceWas = hint?.Confidence,
                 At = Stamp(),
             },
             spoken.Op,
             null);
     }
+
+    private static string EndOf(EffectiveCue cue) =>
+        AssClock.TryParse(cue.DisplayEnd, out var cs) ? AssClock.Format(cs) : cue.DisplayEnd;
 
     private static bool TrySplitPoint(EffectiveCue cue, double atSeconds, out string at, out string? error)
     {

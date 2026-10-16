@@ -13,29 +13,38 @@ public sealed class CueRow : Observable
     private static readonly IBrush Quiet = new SolidColorBrush(Color.Parse("#9E9E9E"));
 
     private bool _isActive;
+    private bool _reviewed;
 
-    public CueRow(EffectiveCue cue, SpeakerHint? hint)
+    public CueRow(EffectiveCue cue, SpeakerHint? hint, bool reviewed = false)
     {
         Cue = cue;
         Hint = hint;
+        _reviewed = reviewed;
     }
 
     public EffectiveCue Cue { get; private set; }
 
     public SpeakerHint? Hint { get; private set; }
 
-    public void Update(EffectiveCue cue, SpeakerHint? hint)
+    public bool Reviewed => _reviewed;
+
+    public bool UntouchedMember => !Reviewed && string.Equals(Cue.Name, "Member", StringComparison.Ordinal);
+
+    public void Update(EffectiveCue cue, SpeakerHint? hint, bool reviewed)
     {
         var cueChanged = Cue != cue;
         var hintChanged = Hint != hint;
+        var reviewChanged = _reviewed != reviewed;
         Cue = cue;
         Hint = hint;
-        if (cueChanged)
+        _reviewed = reviewed;
+        if (cueChanged || reviewChanged)
         {
             Raise(nameof(Start));
             Raise(nameof(End));
             Raise(nameof(NameText));
             Raise(nameof(NameBrush));
+            Raise(nameof(ReviewMark));
             Raise(nameof(Text));
         }
 
@@ -55,7 +64,9 @@ public sealed class CueRow : Observable
 
     public string NameText => Cue.NameMissing ? "(no name)" : Cue.Name;
 
-    public IBrush NameBrush => Cue.NameMissing ? MissingName : NormalName;
+    public string ReviewMark => Reviewed ? "✓" : UntouchedMember ? "·" : "";
+
+    public IBrush NameBrush => Cue.NameMissing || UntouchedMember ? MissingName : NormalName;
 
     public string Text => Cue.Text;
 

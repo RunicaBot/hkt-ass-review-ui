@@ -139,7 +139,13 @@ public class ReviewTests
         var confirm = ReviewEditor.Confirm(cue, hint, soloClean: false);
         Assert.Equal(SpeakerAction.Confirm, confirm.Decision!.Action);
         Assert.Equal("Kokoha Fujino", confirm.Decision.Name);
+        Assert.Equal("Kokoha Fujino", confirm.Decision.Speaker);
+        Assert.Equal("0:00:03.20", confirm.Decision.CueEnd);
+        Assert.Equal("Kokoha Fujino", confirm.Decision.HintWas);
+        Assert.Equal(HintConfidence.Medium, confirm.Decision.ConfidenceWas);
+        Assert.False(confirm.Decision.SoloClean);
         Assert.Equal(PatchOpKind.SetSpeaker, confirm.Patch!.Op);
+        Assert.False(ReviewEditor.Fix(cue, "Crowd", true, hint).Decision!.SoloClean);
 
         var decisions = new SpeakerDecisionLog();
         var patches = new SubtitlePatchLog();
@@ -151,9 +157,25 @@ public class ReviewTests
         var latest = SpeakerDecisions.LatestByCue(decisions.Read(directory));
         Assert.Equal(SpeakerAction.Fix, SpeakerDecisions.ForCue(latest, cues[4].Identity)!.Action);
         Assert.True(SpeakerDecisions.ForCue(latest, cues[4].Identity)!.SoloClean);
-        var unsureLine = File.ReadAllLines(Path.Combine(directory, "review", "speaker_decisions.jsonl"))[1];
-        Assert.DoesNotContain("solo_clean", unsureLine);
+        var written = File.ReadAllLines(Path.Combine(directory, "review", "speaker_decisions.jsonl"));
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", written[0]);
+        Assert.Contains("\"cue_end\":\"0:00:03.20\"", written[0]);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", written[0]);
+        Assert.Contains("\"confidence_was\":\"medium\"", written[0]);
+        Assert.DoesNotContain("\"name\":", written[0]);
+        Assert.DoesNotContain("solo_clean", written[1]);
+        Assert.Contains("\"cue_end\":", written[1]);
         Assert.Equal(before, File.ReadAllBytes(assPath));
+
+        var legacy = JsonSerializer.Deserialize<SpeakerDecision>(
+            """{"action":"fix","cue_start":"0:00:01.00","name":"Kokoha Eguchi","solo_clean":true}""",
+            ReviewJson.Options);
+        Assert.Equal("Kokoha Eguchi", legacy!.Name);
+        Assert.Null(legacy.Speaker);
+        var legacyPart = JsonSerializer.Deserialize<SpeakerPart>(
+            """{"start":"0:00:01.00","end":"0:00:02.00","name":"Kokoha Eguchi","solo_clean":false}""",
+            ReviewJson.Options);
+        Assert.Equal("Kokoha Eguchi", legacyPart!.Name);
     }
 
     [Fact]
@@ -168,7 +190,17 @@ public class ReviewTests
         Assert.Contains("Yuka Eura", entries);
         Assert.Contains("Crowd", entries);
         Assert.Contains("All", entries);
+        Assert.Contains("Multiple", entries);
         Assert.Contains("Unknown", entries);
+        var listed = entries.ToList();
+        Assert.True(listed.IndexOf("All") < listed.IndexOf("Multiple"));
+        Assert.True(listed.IndexOf("Multiple") < listed.IndexOf("Crowd"));
+        Assert.False(SpeakerCatalog.AllowsSeed("All"));
+        Assert.False(SpeakerCatalog.AllowsSeed("Multiple"));
+        Assert.False(SpeakerCatalog.AllowsSeed("Crowd"));
+        Assert.False(SpeakerCatalog.AllowsSeed("Member"));
+        Assert.True(SpeakerCatalog.AllowsSeed("Kokoha Eguchi"));
+        Assert.True(SpeakerCatalog.AllowsSeed("Guest:MC"));
         Assert.DoesNotContain("Member", entries);
         Assert.DoesNotContain("Note", entries);
         Assert.Null(SpeakerCatalog.PairWarning(manifest));
@@ -288,6 +320,103 @@ public class ReviewTests
         Assert.Contains("\"solo_clean\":true", decisions);
         Assert.Contains("Yuka Eura", decisions);
         Assert.Equal(before, File.ReadAllBytes(assPath));
+    }
+
+    [Fact]
+    public void SpotCheckIsAStableSampleOfHighHints()
+    {
+        var cues = Enumerable.Range(0, 20).Select(index => new EffectiveCue(
+            $"0:00:{index:00}.00",
+            index,
+            0,
+            0,
+            $"0:00:{index:00}.00",
+            $"0:00:{index:00}.40",
+            "Default",
+            "Member",
+            0,
+            0,
+            0,
+            "",
+            "line",
+            CueKind.Speech,
+            false)).ToList();
+        cues[3] = cues[3] with { Identity = "0:00:03.00" };
+        SpeakerHint Hint(EffectiveCue cue, HintConfidence confidence) => new()
+        {
+            Start = cue.DisplayStart,
+            End = cue.DisplayEnd,
+            Segment = "1",
+            CurrentTag = "A",
+            JaText = "",
+            HintName = "Kokoha Eguchi",
+            Confidence = confidence,
+        };
+
+        var high = cues.Select(cue => Hint(cue, cue.Order == 3 ? HintConfidence.Unsure : HintConfidence.High)).ToList();
+        SpeakerHint? Lookup(EffectiveCue cue) => high.First(hint => hint.Start == cue.DisplayStart);
+
+        var first = CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.SpotCheck, "sample-show");
+        var second = CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.SpotCheck, "sample-show");
+        Assert.Equal(15, first.Count);
+        Assert.Equal(first, second);
+        Assert.Equal(first.OrderBy(index => index), first);
+        Assert.DoesNotContain(3, first);
+        Assert.NotEqual(first, CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.SpotCheck, "other-show"));
+
+        var unsure = CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.Unsure, "sample-show");
+        Assert.Equal([3], unsure);
+    }
+
+    [Fact]
+    public void UntouchedMemberIsDistinctFromAReviewedLine()
+    {
+        var cue = Only("0:00:01.00", "0:00:02.00", "Member", "Hi");
+        var row = new CueRow(cue, null);
+        Assert.True(row.UntouchedMember);
+        Assert.Equal("·", row.ReviewMark);
+        row.Update(cue, null, reviewed: true);
+        Assert.False(row.UntouchedMember);
+        Assert.Equal("✓", row.ReviewMark);
+    }
+
+    [Fact]
+    public void ConfirmLogsAgreementAndQueuesFilterTheList()
+    {
+        var (view, _) = OpenView();
+        Assert.Equal(5, view.VisibleRows.Count);
+        view.Selected = view.Rows[0];
+        Assert.True(view.SoloClean);
+        Assert.True(view.SoloEnabled);
+        view.ToggleSoloClean();
+        Assert.False(view.SoloClean);
+        view.ToggleSoloClean();
+        view.ConfirmCommand.Execute(null);
+
+        var line = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))[^1];
+        Assert.Contains("\"action\":\"confirm\"", line);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", line);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", line);
+        Assert.Contains("\"confidence_was\":\"medium\"", line);
+        Assert.Contains("\"solo_clean\":true", line);
+        Assert.DoesNotContain("\"name\":", line);
+        Assert.True(view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").Reviewed);
+
+        view.SelectedSpeaker = "Crowd";
+        Assert.False(view.SoloClean);
+        view.ToggleSoloClean();
+        Assert.False(view.SoloClean);
+        Assert.Contains("not an enrollment seed", view.Status);
+
+        view.SetQueue(CueQueueMode.Unsure);
+        Assert.Empty(view.VisibleRows);
+        view.SetQueue(CueQueueMode.SpotCheck);
+        var spot = view.VisibleRows.Single();
+        Assert.Equal("0:00:08.00", spot.Cue.Identity);
+        view.SetQueue(CueQueueMode.SpotCheck);
+        Assert.Same(spot, view.VisibleRows.Single());
+        view.SetQueue(CueQueueMode.All);
+        Assert.Equal(5, view.VisibleRows.Count);
     }
 
     [Fact]

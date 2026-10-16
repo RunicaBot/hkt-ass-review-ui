@@ -33,6 +33,8 @@ public sealed class MainWindowViewModel : Observable
     private double? _seekTarget;
     private long _seekIssuedAt;
     private CueRow? _lastActive;
+    private CueQueueMode _queueMode = CueQueueMode.All;
+    private string? _soloSubject;
 
     private string? _showDirectory;
     private ShowManifest? _manifest;
@@ -101,9 +103,14 @@ public sealed class MainWindowViewModel : Observable
         FixCommand = new RelayCommand(FixSpeaker, () => IsSpeechSelected);
         UnsureCommand = new RelayCommand(MarkUnsure, () => IsSpeechSelected);
         SplitSpeakersCommand = new RelayCommand(SplitSpeakers, () => IsSpeechSelected && HasVideo);
+        ShowAllCommand = new RelayCommand(() => SetQueue(CueQueueMode.All));
+        ShowUnsureCommand = new RelayCommand(() => SetQueue(CueQueueMode.Unsure));
+        ShowSpotCheckCommand = new RelayCommand(() => SetQueue(CueQueueMode.SpotCheck));
     }
 
     public ObservableCollection<CueRow> Rows { get; } = [];
+
+    public ObservableCollection<CueRow> VisibleRows { get; } = [];
 
     public ObservableCollection<string> Speakers { get; } = [];
 
@@ -155,6 +162,23 @@ public sealed class MainWindowViewModel : Observable
 
     public RelayCommand SplitSpeakersCommand { get; }
 
+    public RelayCommand ShowAllCommand { get; }
+
+    public RelayCommand ShowUnsureCommand { get; }
+
+    public RelayCommand ShowSpotCheckCommand { get; }
+
+    public CueQueueMode QueueMode => _queueMode;
+
+    public string QueueLabel => _queueMode switch
+    {
+        CueQueueMode.Unsure => $"Unsure hints: {VisibleRows.Count}",
+        CueQueueMode.SpotCheck => $"Spot-check: {VisibleRows.Count} high",
+        _ => $"{Rows.Count} cues",
+    };
+
+    public bool SoloEnabled => SpeakerCatalog.AllowsSeed(_soloSubject);
+
     public string? ShowDirectory => _showDirectory;
 
     public bool NeedsAssPick { get; private set; }
@@ -192,7 +216,18 @@ public sealed class MainWindowViewModel : Observable
     public string GuestText
     {
         get => _guestText;
-        set => Set(ref _guestText, value);
+        set
+        {
+            if (!Set(ref _guestText, value))
+            {
+                return;
+            }
+
+            if (!_restoring && !string.IsNullOrWhiteSpace(value))
+            {
+                SetSoloSubject(SpeakerCatalog.GuestName(value));
+            }
+        }
     }
 
     public string Part2Text
@@ -204,7 +239,18 @@ public sealed class MainWindowViewModel : Observable
     public string? SelectedSpeaker
     {
         get => _selectedSpeaker;
-        set => Set(ref _selectedSpeaker, value);
+        set
+        {
+            if (!Set(ref _selectedSpeaker, value))
+            {
+                return;
+            }
+
+            if (!_restoring)
+            {
+                SetSoloSubject(value);
+            }
+        }
     }
 
     public string? Part2Speaker
@@ -245,11 +291,11 @@ public sealed class MainWindowViewModel : Observable
 
             EditorText = value?.Cue.Text ?? "";
             Part2Text = "";
-            SoloClean = false;
             Part2Solo = false;
             Part2Speaker = value?.Hint?.RunnerUp is { Length: > 0 } runner && Speakers.Contains(runner)
                 ? runner
                 : null;
+            SetSoloSubject(SuggestedSpeaker(value));
             RefreshDetail();
             NotifySelection();
             if (value is not null && _hasVideo)
@@ -459,7 +505,8 @@ public sealed class MainWindowViewModel : Observable
         }
 
         var settled = _seekTarget is null;
-        if (playing && !_scrubbing && settled && !ReferenceEquals(active, _lastActive))
+        if (playing && !_scrubbing && settled && !ReferenceEquals(active, _lastActive)
+            && (_queueMode == CueQueueMode.All || (active is not null && VisibleRows.Contains(active))))
         {
             _lastActive = active;
             ActiveRowChanged?.Invoke(this, active);
@@ -492,16 +539,17 @@ public sealed class MainWindowViewModel : Observable
 
     private void PreviousCue()
     {
-        if (Rows.Count == 0)
+        var rows = VisibleRows;
+        var position = _hasVideo ? TimelineSeconds() : Selected?.Cue.DisplayStartSeconds ?? 0;
+        if (rows.Count == 0)
         {
             return;
         }
 
-        var position = _hasVideo ? TimelineSeconds() : Selected?.Cue.DisplayStartSeconds ?? 0;
         var index = -1;
-        for (var i = 0; i < Rows.Count; i++)
+        for (var i = 0; i < rows.Count; i++)
         {
-            if (Rows[i].Cue.DisplayStartSeconds <= position + 0.001)
+            if (rows[i].Cue.DisplayStartSeconds <= position + 0.001)
             {
                 index = i;
             }
@@ -509,14 +557,14 @@ public sealed class MainWindowViewModel : Observable
 
         if (index > 0)
         {
-            Selected = Rows[index - 1];
+            Selected = rows[index - 1];
         }
     }
 
     private void NextCue()
     {
         var position = _hasVideo ? TimelineSeconds() : Selected?.Cue.DisplayEndSeconds ?? -1;
-        Selected = Rows.FirstOrDefault(row => row.Cue.DisplayStartSeconds > position + 0.001) ?? Selected;
+        Selected = VisibleRows.FirstOrDefault(row => row.Cue.DisplayStartSeconds > position + 0.001) ?? Selected;
     }
 
     private void SetIn()
@@ -618,7 +666,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        CommitSpeaker(ReviewEditor.Confirm(cue, Selected?.Hint, SoloClean), "confirm");
+        CommitSpeaker(ReviewEditor.Confirm(cue, Selected?.Hint, SoloClean), "confirm", advance: true);
     }
 
     private void FixSpeaker()
@@ -628,7 +676,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        CommitSpeaker(ReviewEditor.Fix(cue, ChosenName(), SoloClean), "fix");
+        CommitSpeaker(ReviewEditor.Fix(cue, ChosenName(), SoloClean, Selected?.Hint), "fix", advance: true);
     }
 
     private void MarkUnsure()
@@ -638,7 +686,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        CommitSpeaker(ReviewEditor.Unsure(cue), "unsure");
+        CommitSpeaker(ReviewEditor.Unsure(cue, Selected?.Hint), "unsure", advance: true);
     }
 
     private void SplitSpeakers()
@@ -650,7 +698,7 @@ public sealed class MainWindowViewModel : Observable
 
         var first = ChosenName() ?? cue.Name;
         CommitSpeaker(
-            ReviewEditor.SplitSpeakers(cue, TimelineSeconds(), first, SoloClean, Part2Speaker, Part2Solo, Part2Text),
+            ReviewEditor.SplitSpeakers(cue, TimelineSeconds(), first, SoloClean, Part2Speaker, Part2Solo, Part2Text, Selected?.Hint),
             "split");
     }
 
@@ -684,7 +732,47 @@ public sealed class MainWindowViewModel : Observable
         }
     }
 
-    private void CommitSpeaker(SpeakerEditResult result, string verb)
+    public void ToggleSoloClean()
+    {
+        if (!IsSpeechSelected)
+        {
+            return;
+        }
+
+        if (!SpeakerCatalog.AllowsSeed(_soloSubject))
+        {
+            SoloClean = false;
+            Status = string.IsNullOrWhiteSpace(_soloSubject)
+                ? "Choose a single speaker before marking a seed."
+                : $"{_soloSubject} is not an enrollment seed.";
+            return;
+        }
+
+        SoloClean = !SoloClean;
+    }
+
+    public void SetQueue(CueQueueMode mode)
+    {
+        if (_queueMode == mode)
+        {
+            SyncVisible();
+            Raise(nameof(QueueLabel));
+            return;
+        }
+
+        _queueMode = mode;
+        SyncVisible();
+        Raise(nameof(QueueLabel));
+        if (Selected is not null && !VisibleRows.Contains(Selected))
+        {
+            _restoring = true;
+            Selected = VisibleRows.FirstOrDefault();
+            _restoring = false;
+            RefreshDetail();
+        }
+    }
+
+    private void CommitSpeaker(SpeakerEditResult result, string verb, bool advance = false)
     {
         if (!result.Ok || result.Decision is null)
         {
@@ -710,6 +798,11 @@ public sealed class MainWindowViewModel : Observable
             _ops = _patches.Read(_showDirectory).ToList();
             _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
             var warnings = Rebuild(identity);
+            if (advance && _queueMode != CueQueueMode.All)
+            {
+                AdvanceVisible();
+            }
+
             Status = warnings.Count > 0
                 ? string.Join(" ", warnings)
                 : $"Appended {verb} to {ShowPaths.SpeakerDecisions}.";
@@ -827,15 +920,16 @@ public sealed class MainWindowViewModel : Observable
         foreach (var cue in cues)
         {
             var hint = HintJoin.ForCue(_hintMap, cue);
+            var reviewed = SpeakerDecisions.ForCue(_decisions, cue.Identity) is not null;
             if (pool.TryGetValue(cue.Identity, out var queue) && queue.Count > 0)
             {
                 var row = queue.Dequeue();
-                row.Update(cue, hint);
+                row.Update(cue, hint, reviewed);
                 next.Add(row);
             }
             else
             {
-                next.Add(new CueRow(cue, hint));
+                next.Add(new CueRow(cue, hint, reviewed));
             }
         }
 
@@ -854,6 +948,7 @@ public sealed class MainWindowViewModel : Observable
 
         if (!structure)
         {
+            SyncVisible();
             RefreshDetail();
             return;
         }
@@ -877,25 +972,28 @@ public sealed class MainWindowViewModel : Observable
             EditorText = "";
         }
 
+        SyncVisible();
         RefreshDetail();
         RowsStructureChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void AlignRows(List<CueRow> next)
+    private void AlignRows(List<CueRow> next) => Align(Rows, next);
+
+    private static void Align(ObservableCollection<CueRow> rows, List<CueRow> next)
     {
         var index = 0;
         while (index < next.Count)
         {
-            if (index < Rows.Count && ReferenceEquals(Rows[index], next[index]))
+            if (index < rows.Count && ReferenceEquals(rows[index], next[index]))
             {
                 index++;
                 continue;
             }
 
             var existing = -1;
-            for (var scan = index + 1; scan < Rows.Count; scan++)
+            for (var scan = index + 1; scan < rows.Count; scan++)
             {
-                if (ReferenceEquals(Rows[scan], next[index]))
+                if (ReferenceEquals(rows[scan], next[index]))
                 {
                     existing = scan;
                     break;
@@ -904,20 +1002,85 @@ public sealed class MainWindowViewModel : Observable
 
             if (existing >= 0)
             {
-                Rows.Move(existing, index);
+                rows.Move(existing, index);
             }
             else
             {
-                Rows.Insert(index, next[index]);
+                rows.Insert(index, next[index]);
             }
 
             index++;
         }
 
-        while (Rows.Count > next.Count)
+        while (rows.Count > next.Count)
         {
-            Rows.RemoveAt(next.Count);
+            rows.RemoveAt(next.Count);
         }
+    }
+
+    private void SyncVisible()
+    {
+        var indexes = CueQueue.VisibleIndexes(
+            _cues,
+            cue => HintJoin.ForCue(_hintMap, cue),
+            _queueMode,
+            _manifest?.Id ?? _showDirectory ?? "show");
+        var next = new List<CueRow>(indexes.Count);
+        foreach (var index in indexes)
+        {
+            if ((uint)index < (uint)Rows.Count)
+            {
+                next.Add(Rows[index]);
+            }
+        }
+
+        Align(VisibleRows, next);
+        Raise(nameof(QueueLabel));
+    }
+
+    private void AdvanceVisible()
+    {
+        if (Selected is null)
+        {
+            return;
+        }
+
+        var index = -1;
+        for (var i = 0; i < VisibleRows.Count; i++)
+        {
+            if (ReferenceEquals(VisibleRows[i], Selected))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index >= 0 && index + 1 < VisibleRows.Count)
+        {
+            Selected = VisibleRows[index + 1];
+        }
+    }
+
+    private void SetSoloSubject(string? speaker)
+    {
+        _soloSubject = speaker;
+        SoloClean = SpeakerCatalog.AllowsSeed(speaker);
+        Raise(nameof(SoloEnabled));
+    }
+
+    private static string? SuggestedSpeaker(CueRow? row)
+    {
+        if (row is null)
+        {
+            return null;
+        }
+
+        if (row.Hint?.HintName is { Length: > 0 } hint)
+        {
+            return hint;
+        }
+
+        return row.Cue.Name is "Member" or "Note" or "" ? null : row.Cue.Name;
     }
 
     private void RequestSeek(double seconds)
@@ -1011,6 +1174,10 @@ public sealed class MainWindowViewModel : Observable
         {
             $"{cue.DisplayStart}–{cue.DisplayEnd}  {cue.Style}  Name: {(cue.NameMissing ? "(no name)" : cue.Name)}",
         };
+        if (Selected.UntouchedMember)
+        {
+            lines.Add("Unreviewed Member. C confirms the hint. A reviewed line has a check.");
+        }
         if (Selected.Hint is { } hint)
         {
             lines.Add($"Hint: {hint.HintName} ({hint.Confidence.ToString().ToLowerInvariant()})");
@@ -1086,6 +1253,7 @@ public sealed class MainWindowViewModel : Observable
         _writesEnabled = false;
         _restoring = true;
         Rows.Clear();
+        VisibleRows.Clear();
         Selected = null;
         _restoring = false;
         NotifySelection();
@@ -1176,6 +1344,7 @@ public sealed class MainWindowViewModel : Observable
         Raise(nameof(HasSelection));
         Raise(nameof(IsSpeechSelected));
         Raise(nameof(CanTimeEdit));
+        Raise(nameof(SoloEnabled));
         PlayCommand.RaiseCanExecuteChanged();
         SetInCommand.RaiseCanExecuteChanged();
         SetOutCommand.RaiseCanExecuteChanged();

@@ -6,7 +6,27 @@ namespace HktReview.Domain;
 /// </summary>
 public static class SpeakerCatalog
 {
-    public static readonly string[] Buckets = ["Crowd", "All", "Unknown"];
+    public static readonly string[] MultiSpeaker = ["All", "Multiple", "Crowd"];
+
+    public static readonly string[] Buckets = ["All", "Multiple", "Crowd", "Unknown"];
+
+    public static bool IsMultiSpeaker(string? name) =>
+        name is not null && MultiSpeaker.Contains(name.Trim(), StringComparer.Ordinal);
+
+    /// <summary>
+    /// Enrollment seeds are single named speakers. Multi-speaker tags, Unknown,
+    /// and the untouched Member placeholder are never seeds.
+    /// </summary>
+    public static bool AllowsSeed(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        var trimmed = name.Trim();
+        return !IsMultiSpeaker(trimmed) && trimmed is not ("Unknown" or "Member" or "Note");
+    }
 
     public static IReadOnlyList<string> PickerEntries(ShowManifest? manifest, IEnumerable<string> cueNames)
     {
@@ -38,7 +58,7 @@ public static class SpeakerCatalog
         {
             foreach (var name in cueNames)
             {
-                if (name is "Crowd" or "All" or "Unknown" or "Member" or "Note")
+                if (name is "Crowd" or "All" or "Multiple" or "Unknown" or "Member" or "Note")
                 {
                     continue;
                 }

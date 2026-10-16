@@ -100,7 +100,13 @@ Session memory (last video path, last speed) lives outside the pack, under the p
 
 **Cue editor.** Raw Text is the ASS Text field, override tags included. The list shows that same raw string so tags stay visible. Actions: set in to playhead, set out to playhead, nudge ±0.10 s and ±0.01 s (one centisecond), split at playhead, merge with the next displayed cue, delete, insert at playhead, set speaker. Insert of a top note uses Style `Note`, Name `Note`, and a Text that contains `{\an8}`.
 
-**Speaker picker.** Shown for speech cues. Hidden for Style `Note`. Entries are every `members[].name` in file order, then Crowd, All, Unknown, and a Guest box. `Guest:` is prefixed to the trimmed text (`Guest:MC`). A value that already starts with `Guest:` is kept as typed. `Member` and `Note` are legal Name values already stored on cues; they are not extra picker rows. `Member` stays visible on the cue until the reviewer changes it.
+**Speaker picker.** Shown for speech cues. Hidden for Style `Note`. Entries are every `members[].name` in file order, then `All`, `Multiple`, `Crowd`, `Unknown`, and a Guest box. `Guest:` is prefixed to the trimmed text (`Guest:MC`). A value that already starts with `Guest:` is kept as typed. `Member` and `Note` are legal Name values already stored on cues; they are not extra picker rows.
+
+`All`, `Multiple`, and `Crowd` are stored like any other speaker (ASS Name and the speaker log). They are never enrollment seeds: `solo_clean` is false even if the checkbox was on. `Unknown`, `Member`, and `Note` are not seeds either. A single named speaker, including `Guest:…`, defaults `solo_clean` to true.
+
+An untouched `Member` line (Name is `Member` and that cue has no speaker decision) is drawn in amber with a dot. A cue with any speaker decision shows a check, including a `Member` line the reviewer marked `unsure`. `C` confirms the current hint. `S` toggles `solo_clean` when the subject is allowed to be a seed. Neither key fires while a text box or the speaker combo has focus.
+
+**Queues.** `All cues` shows the folded list. `Unsure hints` shows only cues whose joined hint confidence is `unsure`. `Spot-check` shows a sample of 15 `high` hints, or every high hint when the show has fewer than 15. The sample is a Fisher-Yates draw seeded by `show.json` `id` (or the show directory) plus `|high|15`, then put back in cue order, so the same show always yields the same lines. In either queue, confirm, fix, and unsure move the selection to the next visible cue.
 
 **Hint detail.** Hint name, confidence chip, `runner_up`, `ja_text`, `top_cos`, `margin`, `segment`, and `current_tag`. `solo_clean` is a checkbox on confirm, fix, and each split part: this cue is a clean solo the diarizer may use as an enrollment seed. It is stored only on the speaker log.
 
@@ -205,18 +211,18 @@ Path: `<show>/review/speaker_decisions.jsonl`. Append-only UTF-8 JSONL. The writ
 
 | `action` | Fields | Meaning |
 | --- | --- | --- |
-| `confirm` | `cue_start`, `name`, `solo_clean` | Accept a name, usually the hint |
-| `fix` | `cue_start`, `name`, `solo_clean` | Choose a different name |
-| `unsure` | `cue_start` | Reviewer does not assign a speaker. No `name`, `parts`, or `solo_clean` |
-| `split` | `cue_start`, `parts` | More than one speaker. Each part has `start`, `end`, `name`, `solo_clean` |
+| `confirm` | `cue_start`, `cue_end`, `speaker`, `solo_clean`, `hint_was`, `confidence_was` | Reviewer agrees with the hint. `speaker` is the hint name. Logged so hint accuracy can be measured |
+| `fix` | `cue_start`, `cue_end`, `speaker`, `solo_clean`, `hint_was`, `confidence_was` | Choose a different speaker |
+| `unsure` | `cue_start`, `cue_end`, `hint_was`, `confidence_was` | Reviewer does not assign a speaker. No `speaker`, `parts`, or `solo_clean` |
+| `split` | `cue_start`, `cue_end`, `parts`, `hint_was`, `confidence_was` | More than one speaker. Each part has `start`, `end`, `speaker`, `solo_clean` |
 
-`at` is optional on every line. Serializer omits null properties.
+`speaker` is the assigned name. Older lines used `name`; the reader accepts `name` as an alias when `speaker` is absent, on the decision and on each part. New lines write `speaker` only. `cue_end` is the displayed end. `hint_was` and `confidence_was` are the hint shown at decision time, omitted when the cue had no hint. `at` is optional on every line. The serializer omits null properties. `solo_clean` is false for `All`, `Multiple`, and `Crowd`.
 
 ```jsonl
-{"action":"confirm","cue_start":"0:00:08.00","name":"Yuka Akiyoshi","solo_clean":true}
-{"action":"fix","cue_start":"0:00:01.00","name":"Kokoha Fujino","solo_clean":false}
-{"action":"unsure","cue_start":"0:00:10.00"}
-{"action":"split","cue_start":"0:00:03.20","parts":[{"start":"0:00:03.20","end":"0:00:04.10","name":"Kokoha Eguchi","solo_clean":true},{"start":"0:00:04.10","end":"0:00:05.00","name":"Kokoha Fujino","solo_clean":false}]}
+{"action":"confirm","cue_start":"0:00:08.00","cue_end":"0:00:10.00","speaker":"Yuka Akiyoshi","solo_clean":true,"hint_was":"Yuka Akiyoshi","confidence_was":"high"}
+{"action":"fix","cue_start":"0:00:01.00","cue_end":"0:00:03.20","speaker":"Kokoha Fujino","solo_clean":false,"hint_was":"Kokoha Fujino","confidence_was":"medium"}
+{"action":"unsure","cue_start":"0:00:10.00","cue_end":"0:00:12.00","hint_was":"Yuka Eura","confidence_was":"unsure"}
+{"action":"split","cue_start":"0:00:03.20","cue_end":"0:00:05.00","hint_was":"Kokoha Fujino","confidence_was":"medium","parts":[{"start":"0:00:03.20","end":"0:00:04.10","speaker":"Kokoha Eguchi","solo_clean":true},{"start":"0:00:04.10","end":"0:00:05.00","speaker":"Multiple","solo_clean":false}]}
 ```
 
 Speaker actions that change the ASS Name also append a subtitle patch, so Subtitleist can update Name without reading the speaker log.

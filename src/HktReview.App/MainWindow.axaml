@@ -43,17 +43,22 @@
       </DockPanel>
     </Grid>
 
-    <DataGrid Grid.Row="3"
-              x:Name="CueGrid"
-              ItemsSource="{Binding Rows}"
+    <DockPanel Grid.Row="3" Margin="0,0,0,8">
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+        <Button Content="All cues" Command="{Binding ShowAllCommand}" />
+        <Button Content="Unsure hints" Command="{Binding ShowUnsureCommand}" />
+        <Button Content="Spot-check" Command="{Binding ShowSpotCheckCommand}" />
+        <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
+      </StackPanel>
+    <DataGrid x:Name="CueGrid"
+              ItemsSource="{Binding VisibleRows}"
               SelectedItem="{Binding Selected}"
               AutoGenerateColumns="False"
               CanUserReorderColumns="False"
               CanUserSortColumns="False"
               GridLinesVisibility="Horizontal"
               IsReadOnly="True"
-              SelectionMode="Single"
-              Margin="0,0,0,8">
+              SelectionMode="Single">
       <DataGrid.Columns>
         <DataGridTextColumn Header="" Binding="{Binding Marker}" Width="28" />
         <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="110" />
@@ -65,6 +70,7 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
+        <DataGridTextColumn Header="" Binding="{Binding ReviewMark}" Width="28" />
         <DataGridTextColumn Header="Text" Binding="{Binding Text}" Width="*" />
         <DataGridTextColumn Header="Hint" Binding="{Binding HintName}" Width="160" />
         <DataGridTemplateColumn Header="Confidence" Width="110">
@@ -76,6 +82,7 @@
         </DataGridTemplateColumn>
       </DataGrid.Columns>
     </DataGrid>
+    </DockPanel>
 
     <StackPanel Grid.Row="4" Spacing="6" Margin="0,0,0,8">
       <TextBox Text="{Binding EditorText}" AcceptsReturn="True" MinHeight="44" Watermark="Raw ASS text, override tags included" />
@@ -96,8 +103,8 @@
       <WrapPanel IsVisible="{Binding IsSpeechSelected}">
         <ComboBox ItemsSource="{Binding Speakers}" SelectedItem="{Binding SelectedSpeaker}" MinWidth="200" Margin="0,0,6,6" PlaceholderText="Speaker" />
         <TextBox Text="{Binding GuestText}" Watermark="Guest name" Width="140" Margin="0,0,6,6" />
-        <CheckBox Content="solo clean" IsChecked="{Binding SoloClean}" Margin="0,0,10,6" VerticalAlignment="Center" />
-        <Button Content="Confirm hint" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
+        <CheckBox Content="solo clean (S)" IsChecked="{Binding SoloClean}" IsEnabled="{Binding SoloEnabled}" Margin="0,0,10,6" VerticalAlignment="Center" />
+        <Button Content="Confirm hint (C)" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
         <Button Content="Fix speaker" Command="{Binding FixCommand}" Margin="0,0,6,6" />
         <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,12,6" />
         <ComboBox ItemsSource="{Binding Speakers}" SelectedItem="{Binding Part2Speaker}" MinWidth="180" Margin="0,0,6,6" PlaceholderText="Split part 2" />

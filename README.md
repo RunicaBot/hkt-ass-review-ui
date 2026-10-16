@@ -41,8 +41,10 @@ dotnet run --project src/HktReview.App -- path/to/show path/to/video.mp4
 - The cue list shows Start, End, Name, raw Text, hint, and confidence on every row. Click a row to seek.
 - Speed steps are 0.5×, 0.75×, 1×, 1.25×, 1.5×, and 2×.
 - **Set text**, **Set in**, **Set out**, nudge ±0.10 s / ±0.01 s, **Split at playhead**, **Merge next**, **Delete**, **Insert**, and **Insert note** append to `<show>/review_decisions.jsonl`.
-- **Confirm hint**, **Fix speaker**, **Unsure**, and **Split speakers** append to `<show>/review/speaker_decisions.jsonl`. Confirm, fix, and split also append the matching subtitle op. `solo clean` is only on the speaker log.
-- The picker lists `show.json` members, then Crowd, All, and Unknown, plus a Guest box. Kokoha Eguchi and Kokoha Fujino stay separate, as do Yuka Akiyoshi and Yuka Eura.
+- **Confirm hint** (`C`), **Fix speaker**, **Unsure**, and **Split speakers** append to `<show>/review/speaker_decisions.jsonl`. Confirm agrees with the hint and is how hint accuracy is measured. Confirm, fix, and split also append the matching subtitle op. `solo clean` (`S`) is only on the speaker log. It defaults on for a single named speaker and off for `All`, `Multiple`, and `Crowd`, which are never enrollment seeds.
+- The picker lists `show.json` members, then All, Multiple, Crowd, and Unknown, plus a Guest box. Kokoha Eguchi and Kokoha Fujino stay separate, as do Yuka Akiyoshi and Yuka Eura. An untouched `Member` line is amber until a speaker decision exists.
+- **Unsure hints** shows only cues whose hint confidence is `unsure`. **Spot-check** shows the same seeded sample of 15 `high` lines for a show. In those queues, confirm, fix, and unsure move to the next line.
+- Speaker lines write `speaker`, `cue_end`, `hint_was`, and `confidence_was`. Older lines that say `name` still read.
 
 The ASS path is marked read-only. Nothing in the app opens it for writing.
 
