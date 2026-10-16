@@ -27,7 +27,7 @@
       <Button Grid.Column="1" Content="{Binding PlayLabel}" Command="{Binding PlayCommand}" MinWidth="72" Margin="0,0,6,0" />
       <Button Grid.Column="2" Content="Next" Command="{Binding NextCueCommand}" Margin="0,0,12,0" />
       <TextBlock Grid.Column="3" Text="{Binding PlayheadText}" VerticalAlignment="Center" FontFamily="Consolas,Cascadia Mono,monospace" Margin="0,0,8,0" />
-      <Slider Grid.Column="4" Minimum="0" Maximum="{Binding DurationSeconds}" Value="{Binding SeekSeconds}" IsEnabled="{Binding HasVideo}" Margin="0,0,12,0" />
+      <Slider x:Name="TransportSlider" Grid.Column="4" Minimum="0" Maximum="{Binding DurationSeconds}" Value="{Binding SeekSeconds, Mode=OneWay}" IsEnabled="{Binding HasVideo}" Margin="0,0,12,0" />
       <Button Grid.Column="5" Content="Speed −" Command="{Binding SpeedDownCommand}" Margin="0,0,6,0" />
       <TextBlock Grid.Column="6" Text="{Binding SpeedText}" VerticalAlignment="Center" MinWidth="48" Margin="0,0,6,0" />
       <Button Grid.Column="7" Content="Speed +" Command="{Binding SpeedUpCommand}" />

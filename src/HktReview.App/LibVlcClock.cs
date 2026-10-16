@@ -6,10 +6,15 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 {
     private readonly LibVLC? _libvlc;
     private Media? _media;
+    private readonly string _hardwareOption;
     private double _rate = 1;
+    private double? _pendingSeconds;
+    private bool _seeking;
 
     public LibVlcClock()
     {
+        var hardware = Environment.GetEnvironmentVariable(VlcLaunchOptions.HardwareDecodeVariable);
+        _hardwareOption = VlcLaunchOptions.HardwareArgument(hardware);
         try
         {
             var plugins = "/usr/lib/x86_64-linux-gnu/vlc/plugins";
@@ -19,8 +24,9 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
                 Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", plugins);
             }
 
+            VlcLaunchOptions.QuietNativeLogs();
             Core.Initialize();
-            _libvlc = new LibVLC("--no-video-title-show", "--no-sub-autodetect-file");
+            _libvlc = new LibVLC(VlcLaunchOptions.Create(hardware));
             Player = new MediaPlayer(_libvlc)
             {
                 EnableKeyInput = false,
@@ -56,6 +62,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
         _media?.Dispose();
         _media = new Media(_libvlc, path, FromType.FromPath);
+        _media.AddOption(":" + _hardwareOption.TrimStart('-'));
         Player.Play(_media);
         Player.SetRate((float)_rate);
     }
@@ -82,8 +89,62 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
-        Player.Time = (long)Math.Round(Math.Max(0, seconds) * 1000, MidpointRounding.AwayFromZero);
+        // A second seek that arrives while the first is still inside LibVLC is kept
+        // as one pending target. Applying both nests pause/resume and the clock jumps.
+        if (_seeking)
+        {
+            _pendingSeconds = seconds;
+            return;
+        }
+
+        // Time set before the media is seekable is ignored by LibVLC, or applied
+        // later against a clock that has already moved on.
+        if (!ReadyToSeek())
+        {
+            _pendingSeconds = seconds;
+            return;
+        }
+
+        _seeking = true;
+        try
+        {
+            // Setting Time while playing seeks asynchronously. The clock keeps
+            // running and the picture then stutters forward until another seek
+            // lands. Pause, one absolute seek, then resume.
+            var resume = Player.IsPlaying;
+            if (resume)
+            {
+                Player.SetPause(true);
+            }
+
+            Player.SeekTo(TimeSpan.FromMilliseconds(Milliseconds(seconds)));
+            Player.SetRate((float)_rate);
+            if (resume)
+            {
+                Player.SetPause(false);
+            }
+        }
+        finally
+        {
+            _seeking = false;
+        }
     }
+
+    public void Pump()
+    {
+        if (_pendingSeconds is not double pending || _seeking || !ReadyToSeek())
+        {
+            return;
+        }
+
+        _pendingSeconds = null;
+        Seek(pending);
+    }
+
+    private bool ReadyToSeek() => Player is { IsSeekable: true, Length: > 0 };
+
+    private static long Milliseconds(double seconds) =>
+        (long)Math.Round(Math.Max(0, seconds) * 1000.0, MidpointRounding.AwayFromZero);
 
     public void SetRate(double rate)
     {

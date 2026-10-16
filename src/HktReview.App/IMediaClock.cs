@@ -21,4 +21,11 @@ public interface IMediaClock
     void Seek(double seconds);
 
     void SetRate(double rate);
+
+    /// <summary>
+    /// Applies a seek that was requested before the media could accept one.
+    /// </summary>
+    void Pump()
+    {
+    }
 }

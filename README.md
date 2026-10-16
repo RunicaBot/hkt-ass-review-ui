@@ -14,6 +14,12 @@ sudo apt install libvlc-dev vlc-plugin-base vlc-plugin-video-output
 
 `libvlc-dev` supplies `libvlc.so`, which LibVLCSharp loads. `vlc-plugin-video-output` draws the picture.
 
+Decoding defaults to software. VA-API and VDPAU on AMD (`radeonsi`) drop H.264 frames after a seek, and playback then stutters forward. Set `HKT_REVIEW_HW_DECODE` to turn hardware decoding back on: `any`, `vaapi`, `vdpau`, `dxva2`, `d3d11va`, `nvdec`, or `videotoolbox`. Unset, `0`, or `none` keeps software decoding.
+
+```bash
+HKT_REVIEW_HW_DECODE=any dotnet run --project src/HktReview.App
+```
+
 From this directory:
 
 ```bash

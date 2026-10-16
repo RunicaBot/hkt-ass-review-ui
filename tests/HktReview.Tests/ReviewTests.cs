@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Text.Json;
 using HktReview.App;
 using HktReview.Domain;
@@ -289,6 +290,181 @@ public class ReviewTests
         Assert.Equal(before, File.ReadAllBytes(assPath));
     }
 
+    [Fact]
+    public void EditingACueKeepsTheRowInstancesAndDoesNotResetTheList()
+    {
+        var (view, _) = OpenView();
+        var resets = 0;
+        var structure = 0;
+        view.Rows.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                resets++;
+            }
+        };
+        view.RowsStructureChanging += (_, _) => structure++;
+        var rows = view.Rows.ToList();
+
+        view.Selected = rows[2];
+        view.EditorText = "Changed line";
+        view.SetTextCommand.Execute(null);
+
+        Assert.Equal(0, resets);
+        Assert.Equal(0, structure);
+        Assert.Same(rows[2], view.Selected);
+        Assert.Equal(rows, view.Rows);
+        Assert.Equal("Changed line", rows[2].Text);
+        Assert.Equal("Changed line", view.EditorText);
+    }
+
+    [Fact]
+    public void DeleteAndSplitReuseTheSurvivingRows()
+    {
+        var (view, clock) = OpenView();
+        var rows = view.Rows.ToList();
+        var resets = 0;
+        view.Rows.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                resets++;
+            }
+        };
+        var structure = 0;
+        view.RowsStructureChanging += (_, _) => structure++;
+
+        view.Selected = rows[1];
+        view.DeleteCommand.Execute(null);
+
+        Assert.Equal(0, resets);
+        Assert.Equal(1, structure);
+        Assert.Equal(4, view.Rows.Count);
+        Assert.Same(rows[0], view.Rows[0]);
+        Assert.Same(rows[2], view.Rows[1]);
+        Assert.Same(rows[3], view.Rows[2]);
+        Assert.Null(view.Selected);
+
+        view.Selected = view.Rows[0];
+        view.SyncPlayhead();
+        clock.PositionSeconds = 2;
+        var kept = view.Rows[0];
+        view.SplitCommand.Execute(null);
+
+        Assert.Equal(0, resets);
+        Assert.Same(kept, view.Rows[0]);
+        Assert.Same(kept, view.Selected);
+        Assert.Equal(5, view.Rows.Count);
+        Assert.Equal(2, structure);
+    }
+
+    [Fact]
+    public void ClickSeekStaysOnTheCueWhenTheClockJumpsAhead()
+    {
+        var time = new ManualTime();
+        var clock = new FakeClock { ReportTarget = false, PositionSeconds = 11, IsPlaying = true };
+        var view = OpenView(clock, time).View;
+        clock.DuringSeek = _ =>
+        {
+            clock.PositionSeconds = 80;
+            view.SyncPlayhead();
+        };
+
+        view.Selected = view.Rows[3];
+
+        Assert.Equal(1, clock.SeekCount);
+        Assert.Equal(8, clock.Seeks[0], 3);
+        Assert.Equal(8, view.SeekSeconds, 3);
+        Assert.Same(view.Rows[3], view.Selected);
+
+        clock.DuringSeek = null;
+        clock.PositionSeconds = 11;
+        view.SyncPlayhead();
+        view.ScrubTo(40);
+
+        Assert.Equal(1, clock.SeekCount);
+        Assert.Equal(8, view.SeekSeconds, 3);
+        Assert.Same(view.Rows[3], view.Selected);
+
+        view.PreviousCueCommand.Execute(null);
+
+        Assert.Equal("0:00:05.00", view.Selected!.Cue.Identity);
+        Assert.Equal(2, clock.SeekCount);
+        Assert.Equal(5, clock.Seeks[1], 3);
+    }
+
+    [Fact]
+    public void ASettledClockIsTrustedAndAScrubSeeksOnce()
+    {
+        var time = new ManualTime();
+        var clock = new FakeClock { ReportTarget = false, PositionSeconds = 0 };
+        var view = OpenView(clock, time).View;
+        view.Selected = view.Rows[0];
+        Assert.Equal(1, clock.SeekCount);
+
+        clock.PositionSeconds = 11;
+        time.Advance(TimeSpan.FromMilliseconds(800));
+        view.SyncPlayhead();
+
+        Assert.Equal(1, clock.SeekCount);
+        Assert.Equal(11, view.SeekSeconds, 3);
+
+        view.PreviousCueCommand.Execute(null);
+        Assert.Equal("0:00:08.00", view.Selected!.Cue.Identity);
+
+        view.BeginScrub();
+        view.ScrubTo(4.5);
+        view.ScrubTo(4.5);
+        view.EndScrub();
+        Assert.Equal(4.5, clock.Seeks[^1], 3);
+        Assert.Equal(3, clock.SeekCount);
+    }
+
+    [Fact]
+    public void SoftwareDecodingIsTheDefaultAndCanBeTurnedBackOn()
+    {
+        Assert.Contains("--avcodec-hw=none", VlcLaunchOptions.Create(null));
+        Assert.Contains("--quiet", VlcLaunchOptions.Create(null));
+        Assert.Equal("--avcodec-hw=none", VlcLaunchOptions.HardwareArgument("0"));
+        Assert.Equal("--avcodec-hw=none", VlcLaunchOptions.HardwareArgument("nope"));
+        Assert.Equal("--avcodec-hw=any", VlcLaunchOptions.HardwareArgument("any"));
+        Assert.Equal("--avcodec-hw=vaapi", VlcLaunchOptions.HardwareArgument("VAAPI"));
+        Assert.Equal("--avcodec-hw=nvdec", VlcLaunchOptions.HardwareArgument("nvdec"));
+    }
+
+    private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null)
+    {
+        var directory = CopySample();
+        var media = clock ?? new FakeClock { PositionSeconds = 1.5, DurationSeconds = 12 };
+        var view = new MainWindowViewModel(
+            media,
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(directory, "session.json")),
+            time);
+        view.OpenPack(directory);
+        var video = Path.Combine(directory, "lod.mp4");
+        File.WriteAllBytes(video, [0]);
+        view.OpenVideo(video);
+        return (view, media);
+    }
+
+    private sealed class ManualTime : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public void Advance(TimeSpan by) => _now += by;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _now.UtcTicks;
+    }
+
     private static EffectiveCue Only(string start, string end, string name, string text) =>
         CueFold.Apply([Sample(start, end, name, text)], []).Cues[0];
 
@@ -326,7 +502,15 @@ public class ReviewTests
 
         public string? Error => null;
 
-        public bool IsPlaying { get; private set; }
+        public bool IsPlaying { get; set; }
+
+        public bool ReportTarget { get; set; } = true;
+
+        public int SeekCount { get; private set; }
+
+        public List<double> Seeks { get; } = [];
+
+        public Action<double>? DuringSeek { get; set; }
 
         public double PositionSeconds { get; set; }
 
@@ -340,7 +524,17 @@ public class ReviewTests
 
         public void Pause() => IsPlaying = false;
 
-        public void Seek(double seconds) => PositionSeconds = seconds;
+        public void Seek(double seconds)
+        {
+            SeekCount++;
+            Seeks.Add(seconds);
+            if (ReportTarget)
+            {
+                PositionSeconds = seconds;
+            }
+
+            DuringSeek?.Invoke(seconds);
+        }
 
         public void SetRate(double rate)
         {

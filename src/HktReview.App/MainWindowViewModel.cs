@@ -16,6 +16,7 @@ public sealed class MainWindowViewModel : Observable
     private readonly ISpeakerHintSource _hintSource;
     private readonly ISpeakerDecisionLog _decisionsLog;
     private readonly SessionStore _sessions;
+    private readonly TimeProvider _time;
 
     private readonly List<AssCue> _assCues = [];
     private List<PatchOp> _ops = [];
@@ -26,7 +27,11 @@ public sealed class MainWindowViewModel : Observable
     private IReadOnlySet<string> _spent = new HashSet<string>();
     private int _speedIndex = 2;
     private bool _restoring;
-    private bool _updatingSeek;
+    private bool _scrubbing;
+    private bool _inRequestSeek;
+    private double? _queuedSeek;
+    private double? _seekTarget;
+    private long _seekIssuedAt;
     private CueRow? _lastActive;
 
     private string? _showDirectory;
@@ -60,7 +65,8 @@ public sealed class MainWindowViewModel : Observable
         ISubtitlePatchLog patches,
         ISpeakerHintSource hintSource,
         ISpeakerDecisionLog decisionsLog,
-        SessionStore sessions)
+        SessionStore sessions,
+        TimeProvider? time = null)
     {
         _clock = clock;
         _manifests = manifests;
@@ -69,6 +75,7 @@ public sealed class MainWindowViewModel : Observable
         _hintSource = hintSource;
         _decisionsLog = decisionsLog;
         _sessions = sessions;
+        _time = time ?? TimeProvider.System;
         _status = clock.IsAvailable
             ? "Open a feedback pack and a local LOD video."
             : "Cue list works. Video playback is unavailable: " + clock.Error;
@@ -101,6 +108,10 @@ public sealed class MainWindowViewModel : Observable
     public ObservableCollection<string> Speakers { get; } = [];
 
     public event EventHandler<CueRow?>? ActiveRowChanged;
+
+    public event EventHandler? RowsStructureChanging;
+
+    public event EventHandler? RowsStructureChanged;
 
     public RelayCommand PlayCommand { get; }
 
@@ -214,6 +225,8 @@ public sealed class MainWindowViewModel : Observable
         set => Set(ref _part2Solo, value);
     }
 
+    public bool SuppressSliderSeek { get; private set; }
+
     public CueRow? Selected
     {
         get => _selected;
@@ -224,22 +237,24 @@ public sealed class MainWindowViewModel : Observable
                 return;
             }
 
-            EditorText = value?.Cue.Text ?? "";
-            if (!_restoring)
+            if (_restoring)
             {
-                Part2Text = "";
-                SoloClean = false;
-                Part2Solo = false;
-                Part2Speaker = value?.Hint?.RunnerUp is { Length: > 0 } runner && Speakers.Contains(runner)
-                    ? runner
-                    : null;
+                NotifySelection();
+                return;
             }
 
+            EditorText = value?.Cue.Text ?? "";
+            Part2Text = "";
+            SoloClean = false;
+            Part2Solo = false;
+            Part2Speaker = value?.Hint?.RunnerUp is { Length: > 0 } runner && Speakers.Contains(runner)
+                ? runner
+                : null;
             RefreshDetail();
             NotifySelection();
-            if (!_restoring && value is not null && _hasVideo)
+            if (value is not null && _hasVideo)
             {
-                _clock.Seek(value.Cue.DisplayStartSeconds);
+                RequestSeek(value.Cue.DisplayStartSeconds);
             }
         }
     }
@@ -247,18 +262,7 @@ public sealed class MainWindowViewModel : Observable
     public double SeekSeconds
     {
         get => _seekSeconds;
-        set
-        {
-            if (!Set(ref _seekSeconds, value))
-            {
-                return;
-            }
-
-            if (!_updatingSeek && _hasVideo)
-            {
-                _clock.Seek(value);
-            }
-        }
+        private set => Set(ref _seekSeconds, value);
     }
 
     public double DurationSeconds
@@ -395,6 +399,20 @@ public sealed class MainWindowViewModel : Observable
         Status = "Video clock matches the ASS timeline.";
     }
 
+    public void BeginScrub() => _scrubbing = true;
+
+    public void EndScrub() => _scrubbing = false;
+
+    public void ScrubTo(double seconds)
+    {
+        if (!_scrubbing || !_hasVideo || SuppressSliderSeek)
+        {
+            return;
+        }
+
+        RequestSeek(seconds);
+    }
+
     public void SyncPlayhead()
     {
         if (!_clock.IsAvailable)
@@ -402,12 +420,24 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        var position = _clock.PositionSeconds;
-        _updatingSeek = true;
-        SeekSeconds = position;
-        _updatingSeek = false;
-        DurationSeconds = Math.Max(_clock.DurationSeconds, position);
-        PlayheadText = AssClock.FromSeconds(position);
+        _clock.Pump();
+        var reported = _clock.PositionSeconds;
+        var displayed = reported;
+        if (_seekTarget is double target && !SeekArrived(reported, target))
+        {
+            displayed = target;
+        }
+        else
+        {
+            _seekTarget = null;
+        }
+
+        if (!_scrubbing)
+        {
+            ShowPlayhead(displayed);
+        }
+
+        DurationSeconds = Math.Max(_clock.DurationSeconds, displayed);
         var playing = _clock.IsPlaying;
         if (_isPlaying != playing)
         {
@@ -418,7 +448,7 @@ public sealed class MainWindowViewModel : Observable
         CueRow? active = null;
         foreach (var row in Rows)
         {
-            var inside = position >= row.Cue.DisplayStartSeconds && position < row.Cue.DisplayEndSeconds;
+            var inside = displayed >= row.Cue.DisplayStartSeconds && displayed < row.Cue.DisplayEndSeconds;
             var mark = inside && active is null;
             if (mark)
             {
@@ -428,7 +458,8 @@ public sealed class MainWindowViewModel : Observable
             row.IsActive = mark;
         }
 
-        if (playing && !ReferenceEquals(active, _lastActive))
+        var settled = _seekTarget is null;
+        if (playing && !_scrubbing && settled && !ReferenceEquals(active, _lastActive))
         {
             _lastActive = active;
             ActiveRowChanged?.Invoke(this, active);
@@ -466,7 +497,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        var position = _hasVideo ? _clock.PositionSeconds : Selected?.Cue.DisplayStartSeconds ?? 0;
+        var position = _hasVideo ? TimelineSeconds() : Selected?.Cue.DisplayStartSeconds ?? 0;
         var index = -1;
         for (var i = 0; i < Rows.Count; i++)
         {
@@ -484,7 +515,7 @@ public sealed class MainWindowViewModel : Observable
 
     private void NextCue()
     {
-        var position = _hasVideo ? _clock.PositionSeconds : Selected?.Cue.DisplayEndSeconds ?? -1;
+        var position = _hasVideo ? TimelineSeconds() : Selected?.Cue.DisplayEndSeconds ?? -1;
         Selected = Rows.FirstOrDefault(row => row.Cue.DisplayStartSeconds > position + 0.001) ?? Selected;
     }
 
@@ -495,7 +526,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        Commit(ReviewEditor.Retime(cue, AssClock.FromSeconds(_clock.PositionSeconds), cue.DisplayEnd), "retime");
+        Commit(ReviewEditor.Retime(cue, AssClock.FromSeconds(TimelineSeconds()), cue.DisplayEnd), "retime");
     }
 
     private void SetOut()
@@ -505,7 +536,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        Commit(ReviewEditor.Retime(cue, cue.DisplayStart, AssClock.FromSeconds(_clock.PositionSeconds)), "retime");
+        Commit(ReviewEditor.Retime(cue, cue.DisplayStart, AssClock.FromSeconds(TimelineSeconds())), "retime");
     }
 
     private void Nudge(double delta)
@@ -525,7 +556,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        Commit(ReviewEditor.Split(cue, _clock.PositionSeconds, Part2Speaker ?? cue.Name, Part2Text), "split");
+        Commit(ReviewEditor.Split(cue, TimelineSeconds(), Part2Speaker ?? cue.Name, Part2Text), "split");
     }
 
     private void MergeNext()
@@ -566,7 +597,7 @@ public sealed class MainWindowViewModel : Observable
 
         var name = ChosenName() ?? "";
         Commit(
-            ReviewEditor.Insert(_cues, _spent, _clock.PositionSeconds, EditorText, name, note),
+            ReviewEditor.Insert(_cues, _spent, TimelineSeconds(), EditorText, name, note),
             note ? "insert note" : "insert");
     }
 
@@ -619,7 +650,7 @@ public sealed class MainWindowViewModel : Observable
 
         var first = ChosenName() ?? cue.Name;
         CommitSpeaker(
-            ReviewEditor.SplitSpeakers(cue, _clock.PositionSeconds, first, SoloClean, Part2Speaker, Part2Solo, Part2Text),
+            ReviewEditor.SplitSpeakers(cue, TimelineSeconds(), first, SoloClean, Part2Speaker, Part2Solo, Part2Text),
             "split");
     }
 
@@ -774,19 +805,185 @@ public sealed class MainWindowViewModel : Observable
         }
 
         RefreshSpeakers();
-        _restoring = true;
-        Rows.Clear();
-        foreach (var cue in fold.Cues)
-        {
-            Rows.Add(new CueRow(cue, HintJoin.ForCue(_hintMap, cue)));
-        }
-
-        Selected = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
-        _restoring = false;
-        RefreshDetail();
-        _lastActive = null;
+        ApplyRows(fold.Cues, reselect);
         return fold.Warnings;
     }
+
+    private void ApplyRows(IReadOnlyList<EffectiveCue> cues, string? reselect)
+    {
+        var pool = new Dictionary<string, Queue<CueRow>>(Rows.Count);
+        foreach (var row in Rows)
+        {
+            if (!pool.TryGetValue(row.Cue.Identity, out var queue))
+            {
+                queue = new Queue<CueRow>();
+                pool.Add(row.Cue.Identity, queue);
+            }
+
+            queue.Enqueue(row);
+        }
+
+        var next = new List<CueRow>(cues.Count);
+        foreach (var cue in cues)
+        {
+            var hint = HintJoin.ForCue(_hintMap, cue);
+            if (pool.TryGetValue(cue.Identity, out var queue) && queue.Count > 0)
+            {
+                var row = queue.Dequeue();
+                row.Update(cue, hint);
+                next.Add(row);
+            }
+            else
+            {
+                next.Add(new CueRow(cue, hint));
+            }
+        }
+
+        var structure = next.Count != Rows.Count;
+        if (!structure)
+        {
+            for (var i = 0; i < next.Count; i++)
+            {
+                if (!ReferenceEquals(next[i], Rows[i]))
+                {
+                    structure = true;
+                    break;
+                }
+            }
+        }
+
+        if (!structure)
+        {
+            RefreshDetail();
+            return;
+        }
+
+        RowsStructureChanging?.Invoke(this, EventArgs.Empty);
+        _restoring = true;
+        AlignRows(next);
+        if (_selected is not null && !Rows.Contains(_selected))
+        {
+            Selected = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
+        }
+
+        if (_lastActive is not null && !Rows.Contains(_lastActive))
+        {
+            _lastActive = null;
+        }
+
+        _restoring = false;
+        if (_selected is null)
+        {
+            EditorText = "";
+        }
+
+        RefreshDetail();
+        RowsStructureChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void AlignRows(List<CueRow> next)
+    {
+        var index = 0;
+        while (index < next.Count)
+        {
+            if (index < Rows.Count && ReferenceEquals(Rows[index], next[index]))
+            {
+                index++;
+                continue;
+            }
+
+            var existing = -1;
+            for (var scan = index + 1; scan < Rows.Count; scan++)
+            {
+                if (ReferenceEquals(Rows[scan], next[index]))
+                {
+                    existing = scan;
+                    break;
+                }
+            }
+
+            if (existing >= 0)
+            {
+                Rows.Move(existing, index);
+            }
+            else
+            {
+                Rows.Insert(index, next[index]);
+            }
+
+            index++;
+        }
+
+        while (Rows.Count > next.Count)
+        {
+            Rows.RemoveAt(next.Count);
+        }
+    }
+
+    private void RequestSeek(double seconds)
+    {
+        if (_inRequestSeek)
+        {
+            _queuedSeek = seconds;
+            return;
+        }
+
+        if (_seekTarget is double pending
+            && Math.Abs(pending - seconds) < 0.0005
+            && _time.GetElapsedTime(_seekIssuedAt) < TimeSpan.FromMilliseconds(250))
+        {
+            return;
+        }
+
+        _inRequestSeek = true;
+        try
+        {
+            _seekTarget = seconds;
+            _seekIssuedAt = _time.GetTimestamp();
+            ShowPlayhead(seconds);
+            _clock.Seek(seconds);
+            if (_queuedSeek is double queued)
+            {
+                _queuedSeek = null;
+                if (Math.Abs(queued - seconds) >= 0.0005)
+                {
+                    _inRequestSeek = false;
+                    RequestSeek(queued);
+                }
+            }
+        }
+        finally
+        {
+            _inRequestSeek = false;
+        }
+    }
+
+    private void ShowPlayhead(double seconds)
+    {
+        SuppressSliderSeek = true;
+        SeekSeconds = seconds;
+        SuppressSliderSeek = false;
+        PlayheadText = AssClock.FromSeconds(seconds);
+    }
+
+    private double TimelineSeconds()
+    {
+        if (!_hasVideo)
+        {
+            return 0;
+        }
+
+        if (_seekTarget is double target && !SeekArrived(_clock.PositionSeconds, target))
+        {
+            return target;
+        }
+
+        return _clock.PositionSeconds;
+    }
+
+    private bool SeekArrived(double reported, double target) =>
+        Math.Abs(reported - target) <= 0.4
+        || _time.GetElapsedTime(_seekIssuedAt) >= TimeSpan.FromMilliseconds(700);
 
     private void RefreshSpeakers()
     {

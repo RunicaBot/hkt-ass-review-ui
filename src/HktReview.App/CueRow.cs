@@ -20,9 +20,32 @@ public sealed class CueRow : Observable
         Hint = hint;
     }
 
-    public EffectiveCue Cue { get; }
+    public EffectiveCue Cue { get; private set; }
 
-    public SpeakerHint? Hint { get; }
+    public SpeakerHint? Hint { get; private set; }
+
+    public void Update(EffectiveCue cue, SpeakerHint? hint)
+    {
+        var cueChanged = Cue != cue;
+        var hintChanged = Hint != hint;
+        Cue = cue;
+        Hint = hint;
+        if (cueChanged)
+        {
+            Raise(nameof(Start));
+            Raise(nameof(End));
+            Raise(nameof(NameText));
+            Raise(nameof(NameBrush));
+            Raise(nameof(Text));
+        }
+
+        if (hintChanged)
+        {
+            Raise(nameof(HintName));
+            Raise(nameof(ConfidenceText));
+            Raise(nameof(ConfidenceBrush));
+        }
+    }
 
     public string Marker => IsActive ? "▶" : "";
 

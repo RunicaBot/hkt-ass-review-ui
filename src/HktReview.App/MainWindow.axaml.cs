@@ -1,7 +1,10 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LibVLCSharp.Avalonia;
 
 namespace HktReview.App;
@@ -11,6 +14,7 @@ public partial class MainWindow : Window
     private readonly MainWindowViewModel _viewModel;
     private readonly LibVlcClock _clock;
     private readonly DispatcherTimer _timer;
+    private Avalonia.Vector? _cueScroll;
 
     public MainWindow()
     {
@@ -26,6 +30,18 @@ public partial class MainWindow : Window
             new HktReview.IO.SessionStore());
         DataContext = _viewModel;
         _viewModel.ActiveRowChanged += OnActiveRowChanged;
+        _viewModel.RowsStructureChanging += (_, _) => SaveCueScroll();
+        _viewModel.RowsStructureChanged += (_, _) => RestoreCueScroll();
+        if (this.FindControl<Slider>("TransportSlider") is { } slider)
+        {
+            slider.AddHandler(InputElement.PointerPressedEvent, OnTransportPointerPressed, RoutingStrategies.Tunnel);
+            slider.AddHandler(InputElement.PointerReleasedEvent, (_, _) => _viewModel.EndScrub(), RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
+            slider.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => _viewModel.EndScrub(), RoutingStrategies.Bubble);
+            slider.AddHandler(InputElement.KeyDownEvent, OnTransportKeyDown, RoutingStrategies.Tunnel);
+            slider.AddHandler(InputElement.KeyUpEvent, OnTransportKeyUp, RoutingStrategies.Bubble);
+            slider.ValueChanged += OnTransportValueChanged;
+        }
+
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _timer.Tick += (_, _) => _viewModel.SyncPlayhead();
         _timer.Start();
@@ -66,6 +82,88 @@ public partial class MainWindow : Window
         {
             grid.ScrollIntoView(row, null);
         }
+    }
+
+    private void OnTransportPointerPressed(object? sender, PointerPressedEventArgs e) => _viewModel.BeginScrub();
+
+    private void OnTransportKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+        {
+            _viewModel.BeginScrub();
+        }
+    }
+
+    private void OnTransportKeyUp(object? sender, KeyEventArgs e) => _viewModel.EndScrub();
+
+    private void OnTransportValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_viewModel.SuppressSliderSeek)
+        {
+            return;
+        }
+
+        _viewModel.ScrubTo(e.NewValue);
+    }
+
+    private void SaveCueScroll()
+    {
+        if (CueScroll() is { } scroll)
+        {
+            _cueScroll = scroll.Offset;
+        }
+    }
+
+    private void RestoreCueScroll()
+    {
+        if (_cueScroll is not { } offset || this.FindControl<DataGrid>("CueGrid") is not { } grid)
+        {
+            return;
+        }
+
+        var passes = 0;
+        void Apply(object? sender, EventArgs e)
+        {
+            if (CueScroll() is { } scroll)
+            {
+                scroll.Offset = offset;
+            }
+
+            if (++passes >= 2)
+            {
+                grid.LayoutUpdated -= Apply;
+            }
+        }
+
+        grid.LayoutUpdated += Apply;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (CueScroll() is { } scroll)
+            {
+                scroll.Offset = offset;
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private ScrollViewer? CueScroll() =>
+        this.FindControl<DataGrid>("CueGrid") is { } grid ? FindScrollViewer(grid) : null;
+
+    private static ScrollViewer? FindScrollViewer(Control control)
+    {
+        if (control is ScrollViewer viewer)
+        {
+            return viewer;
+        }
+
+        foreach (var child in control.GetVisualChildren())
+        {
+            if (child is Control next && FindScrollViewer(next) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private async void OpenPackClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

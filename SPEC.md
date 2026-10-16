@@ -46,7 +46,7 @@ The app writes sibling patch files. The ASS file stays byte-for-byte unchanged. 
 
 Avalonia plus LibVLC is the v1 host because one desktop process can open a local video, seek on the file's own clock, and append patch files next to the pack. WPF and WinUI stay out of v1 because they are Windows-only. A browser player would still need a local host to write the patches; that host can be added later on top of Domain and IO without a second copy of the file contracts.
 
-LibVLC on Linux uses the system `libvlc`. Windows and macOS builds reference the VideoLAN native NuGet packages. Name is drawn in the cue list, not over the video, so the Avalonia airspace limit on overlays does not affect v1.
+LibVLC on Linux uses the system `libvlc`. Windows and macOS builds reference the VideoLAN native NuGet packages. Decoding defaults to software (`--avcodec-hw=none`) because VA-API and VDPAU drop frames after a seek. `HKT_REVIEW_HW_DECODE` re-enables it. Name is drawn in the cue list, not over the video, so the Avalonia airspace limit on overlays does not affect v1.
 
 `HktReview.App` is the Avalonia window. Domain and IO do not reference Avalonia or LibVLC.
 
