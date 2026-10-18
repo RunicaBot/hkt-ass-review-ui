@@ -19,7 +19,7 @@ public static class ReviewEditor
             return EditResult.Fail("The out point has to be after the in point.");
         }
 
-        return Done(Preserve(cue, new PatchOp
+        return Done(Id(cue, Preserve(cue, new PatchOp
         {
             Op = PatchOpKind.Retime,
             Start = cue.Identity,
@@ -27,7 +27,7 @@ public static class ReviewEditor
             NewStart = AssClock.Format(startCs),
             NewEnd = AssClock.Format(endCs),
             At = Stamp(),
-        }));
+        })));
     }
 
     public static EditResult Shift(EffectiveCue cue, double deltaSeconds)
@@ -63,38 +63,64 @@ public static class ReviewEditor
     }
 
     public static EditResult SetText(EffectiveCue cue, string text) =>
-        Done(WithOldStart(cue, Preserve(cue, new PatchOp
+        Done(Id(cue, WithOldStart(cue, Preserve(cue, new PatchOp
         {
             Op = PatchOpKind.SetText,
             Start = cue.Identity,
             Text = text,
             At = Stamp(),
-        })));
+        }))));
 
-    public static EditResult SetSpeaker(EffectiveCue cue, string name)
+    public static EditResult SetSpeaker(EffectiveCue cue, string name, bool guest = false, bool offCast = false)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
             return EditResult.Fail("Pick a speaker.");
         }
 
-        return Done(WithOldStart(cue, Preserve(cue, new PatchOp
+        var bare = name.Trim();
+        if (bare.StartsWith("Guest:", StringComparison.Ordinal))
+        {
+            guest = true;
+            bare = bare["Guest:".Length..].Trim();
+        }
+
+        return Done(Id(cue, WithOldStart(cue, Preserve(cue, new PatchOp
         {
             Op = PatchOpKind.SetSpeaker,
             Start = cue.Identity,
-            Name = name.Trim(),
+            Name = bare,
+            Guest = guest,
+            OffCast = offCast,
             At = Stamp(),
-        })));
+        }))));
+    }
+
+    public static EditResult AddNote(EffectiveCue cue, string comment)
+    {
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            return EditResult.Fail("Enter the note.");
+        }
+
+        return Done(Id(cue, new PatchOp
+        {
+            Op = PatchOpKind.Note,
+            Start = cue.Identity,
+            OldStart = cue.OldStart,
+            Comment = comment.Trim(),
+            At = Stamp(),
+        }));
     }
 
     public static EditResult Delete(EffectiveCue cue) =>
-        Done(new PatchOp
+        Done(Id(cue, new PatchOp
         {
             Op = PatchOpKind.Delete,
             Start = cue.Identity,
             OldStart = cue.OldStart,
             At = Stamp(),
-        });
+        }));
 
     public static EditResult Merge(EffectiveCue cue, EffectiveCue? next)
     {
@@ -111,17 +137,20 @@ public static class ReviewEditor
         var startCs = Math.Min(AssClock.Parse(cue.DisplayStart), AssClock.Parse(next.DisplayStart));
         var endCs = Math.Max(AssClock.Parse(cue.DisplayEnd), AssClock.Parse(next.DisplayEnd));
         var moved = !AssClock.SameInstant(cue.Identity, AssClock.Format(startCs));
-        return Done(Preserve(cue, new PatchOp
+        return Done(Id(cue, Preserve(cue, new PatchOp
         {
             Op = PatchOpKind.Merge,
             Start = cue.Identity,
             OldStart = cue.WasRetimed || moved ? cue.Identity : null,
             WithStart = next.Identity,
+            WithCueId = string.IsNullOrEmpty(next.CueId) ? null : next.CueId,
             NewStart = AssClock.Format(startCs),
             NewEnd = AssClock.Format(endCs),
-            Text = JoinText(cue.Text, next.Text),
+            Text = cue.Text,
+            AbsorbedText = next.Text,
+            AbsorbedAction = "drop",
             At = Stamp(),
-        }));
+        })));
     }
 
     public static EditResult Split(EffectiveCue cue, double atSeconds, string? partName, string? partText)
@@ -131,7 +160,8 @@ public static class ReviewEditor
             return EditResult.Fail(error!);
         }
 
-        return Done(new PatchOp
+        var secondName = string.IsNullOrWhiteSpace(partName) ? cue.Name : partName.Trim();
+        return Done(Id(cue, new PatchOp
         {
             Op = PatchOpKind.Split,
             Start = cue.Identity,
@@ -142,19 +172,23 @@ public static class ReviewEditor
                 {
                     Start = AssClock.Canonical(cue.DisplayStart),
                     End = at,
+                    CueId = string.IsNullOrEmpty(cue.CueId) ? null : cue.CueId,
                     Name = cue.Name,
+                    Guest = cue.Guest,
                     Text = cue.Text,
                 },
                 new PatchPart
                 {
                     Start = at,
                     End = AssClock.Canonical(cue.DisplayEnd),
-                    Name = string.IsNullOrWhiteSpace(partName) ? cue.Name : partName.Trim(),
+                    CueId = string.IsNullOrEmpty(cue.CueId) ? null : cue.CueId + ".1",
+                    Name = secondName.StartsWith("Guest:", StringComparison.Ordinal) ? secondName["Guest:".Length..].Trim() : secondName,
+                    Guest = secondName.StartsWith("Guest:", StringComparison.Ordinal),
                     Text = partText ?? "",
                 },
             ],
             At = Stamp(),
-        });
+        }));
     }
 
     public static EditResult Insert(
@@ -163,7 +197,8 @@ public static class ReviewEditor
         double atSeconds,
         string text,
         string name,
-        bool note)
+        bool note,
+        bool guest = false)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -173,6 +208,13 @@ public static class ReviewEditor
         if (!note && string.IsNullOrWhiteSpace(name))
         {
             return EditResult.Fail("Pick a speaker for the new line.");
+        }
+
+        var bareName = name.Trim();
+        if (bareName.StartsWith("Guest:", StringComparison.Ordinal))
+        {
+            guest = true;
+            bareName = bareName["Guest:".Length..].Trim();
         }
 
         var start = AssClock.FromSeconds(atSeconds);
@@ -195,7 +237,9 @@ public static class ReviewEditor
             NewEnd = AssClock.FromSeconds(atSeconds + 2),
             Layer = 0,
             Style = note ? "Note" : "Default",
-            Name = note ? "Note" : name.Trim(),
+            Name = note ? "Note" : bareName,
+            Guest = note ? false : guest,
+            CueId = "insert:" + start,
             MarginL = 0,
             MarginR = 0,
             MarginV = 0,
@@ -210,7 +254,8 @@ public static class ReviewEditor
         SpeakerHint? hint,
         bool soloClean,
         ShowManifest? manifest = null,
-        bool textMismatch = false)
+        bool textMismatch = false,
+        string? note = null)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -222,7 +267,7 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("This cue has no hint to confirm.");
         }
 
-        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, hint, manifest, textMismatch);
+        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, hint, manifest, textMismatch, note: note);
     }
 
     public static SpeakerEditResult Fix(
@@ -231,7 +276,9 @@ public static class ReviewEditor
         bool soloClean,
         SpeakerHint? hint = null,
         ShowManifest? manifest = null,
-        bool textMismatch = false)
+        bool textMismatch = false,
+        bool guest = false,
+        string? note = null)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -243,7 +290,7 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("Pick a speaker.");
         }
 
-        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, hint, manifest, textMismatch);
+        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, hint, manifest, textMismatch, guest, note);
     }
 
     public static SpeakerEditResult Unsure(EffectiveCue cue, SpeakerHint? hint = null)
@@ -258,6 +305,7 @@ public static class ReviewEditor
             {
                 Action = SpeakerAction.Unsure,
                 CueStart = cue.Identity,
+                CueId = Blank(cue.CueId),
                 CueEnd = EndOf(cue),
                 HintWas = hint?.HintName,
                 ConfidenceWas = hint?.Confidence,
@@ -279,7 +327,9 @@ public static class ReviewEditor
         string? secondText,
         SpeakerHint? hint = null,
         ShowManifest? manifest = null,
-        bool textMismatch = false)
+        bool textMismatch = false,
+        bool firstGuest = false,
+        bool secondGuest = false)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -297,7 +347,16 @@ public static class ReviewEditor
         }
 
         var firstLabel = SpeakerNames.Resolve(manifest, firstName);
+        if (firstGuest)
+        {
+            firstLabel = firstLabel with { Guest = true };
+        }
+
         var secondLabel = SpeakerNames.Resolve(manifest, secondName);
+        if (secondGuest)
+        {
+            secondLabel = secondLabel with { Guest = true };
+        }
         var split = Split(cue, atSeconds, secondLabel.Speaker, secondText);
         if (!split.Ok)
         {
@@ -310,6 +369,7 @@ public static class ReviewEditor
         {
             Action = SpeakerAction.Split,
             CueStart = cue.Identity,
+            CueId = Blank(cue.CueId),
             CueEnd = EndOf(cue),
             HintWas = hint?.HintName,
             ConfidenceWas = hint?.Confidence,
@@ -323,6 +383,8 @@ public static class ReviewEditor
                     End = at,
                     Speaker = firstLabel.Speaker,
                     SpeakerDisplay = firstLabel.Display,
+                    CueId = Blank(cue.CueId),
+                    Guest = firstLabel.Guest,
                     SoloClean = SpeakerCatalog.AllowsSeed(firstLabel.Speaker) && firstSolo,
                 },
                 new SpeakerPart
@@ -331,6 +393,8 @@ public static class ReviewEditor
                     End = second.End,
                     Speaker = secondLabel.Speaker,
                     SpeakerDisplay = secondLabel.Display,
+                    CueId = Blank(cue.CueId) is { } parent ? parent + ".1" : null,
+                    Guest = secondLabel.Guest,
                     SoloClean = SpeakerCatalog.AllowsSeed(secondLabel.Speaker) && secondSolo,
                 },
             ],
@@ -341,8 +405,8 @@ public static class ReviewEditor
         {
             Parts =
             [
-                first with { Name = firstLabel.Speaker },
-                second with { Name = secondLabel.Speaker },
+                first with { Name = firstLabel.Speaker, Guest = firstLabel.Guest },
+                second with { Name = secondLabel.Speaker, Guest = secondLabel.Guest },
             ],
         };
         return new SpeakerEditResult(decision, patch, null);
@@ -402,8 +466,8 @@ public static class ReviewEditor
         return new SpeakerEditResult(existing with { SoloClean = soloClean, At = Stamp() }, null, null);
     }
 
-    public static SpeakerEditResult SetTextMismatch(SpeakerDecision existing, bool mismatch) =>
-        new(existing with { TextMismatch = mismatch, At = Stamp() }, null, null);
+    public static SpeakerEditResult SetTextMismatch(SpeakerDecision existing, bool mismatch, string? note = null) =>
+        new(existing with { TextMismatch = mismatch, Note = note ?? existing.Note, At = Stamp() }, null, null);
 
     private static SpeakerEditResult Speaker(
         EffectiveCue cue,
@@ -412,20 +476,32 @@ public static class ReviewEditor
         bool soloClean,
         SpeakerHint? hint,
         ShowManifest? manifest,
-        bool textMismatch)
+        bool textMismatch,
+        bool guest = false,
+        string? note = null)
     {
         var label = SpeakerNames.Resolve(manifest, name);
-        var spoken = SetSpeaker(cue, label.Speaker);
+        if (guest)
+        {
+            label = label with { Guest = true };
+        }
+
+        var offCast = !label.Guest && !SpeakerCatalog.InCast(manifest, label.Speaker);
+        var spoken = SetSpeaker(cue, label.Speaker, label.Guest, offCast);
         return new SpeakerEditResult(
             new SpeakerDecision
             {
                 Action = action,
                 CueStart = cue.Identity,
+                CueId = Blank(cue.CueId),
                 CueEnd = EndOf(cue),
                 Speaker = label.Speaker,
                 SpeakerDisplay = label.Display,
+                Guest = label.Guest,
+                OffCast = offCast,
                 SoloClean = SpeakerCatalog.AllowsSeed(label.Speaker) && soloClean,
                 TextMismatch = textMismatch,
+                Note = note,
                 HintWas = hint?.HintName,
                 ConfidenceWas = hint?.Confidence,
                 At = Stamp(),
@@ -466,27 +542,12 @@ public static class ReviewEditor
     private static PatchOp WithOldStart(EffectiveCue cue, PatchOp op) =>
         cue.WasRetimed ? op with { OldStart = cue.Identity } : op;
 
-    private static string JoinText(string left, string right)
-    {
-        if (string.IsNullOrEmpty(left))
-        {
-            return right;
-        }
-
-        if (string.IsNullOrEmpty(right))
-        {
-            return left;
-        }
-
-        if (char.IsWhiteSpace(left[^1]) || char.IsWhiteSpace(right[0]))
-        {
-            return left + right;
-        }
-
-        return left + " " + right;
-    }
-
     private static EditResult Done(PatchOp op) => new(op, null);
+
+    private static PatchOp Id(EffectiveCue cue, PatchOp op) =>
+        string.IsNullOrEmpty(cue.CueId) ? op : op with { CueId = cue.CueId };
+
+    private static string? Blank(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     private static string Stamp() =>
         DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);

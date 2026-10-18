@@ -26,7 +26,9 @@ public interface ISubtitlePatchLog
 {
     IReadOnlyList<PatchOp> Read(string showDirectory);
 
-    void Append(string showDirectory, PatchOp op);
+    ExportHeader? ReadHeader(string showDirectory);
+
+    void Append(string showDirectory, PatchOp op, ExportContext? context = null);
 }
 
 /// <summary>
@@ -49,5 +51,7 @@ public interface ISpeakerDecisionLog
 {
     IReadOnlyList<SpeakerDecision> Read(string showDirectory);
 
-    void Append(string showDirectory, SpeakerDecision decision, SpeakerExportContext? context = null);
+    ExportHeader? ReadHeader(string showDirectory);
+
+    void Append(string showDirectory, SpeakerDecision decision, ExportContext? context = null);
 }

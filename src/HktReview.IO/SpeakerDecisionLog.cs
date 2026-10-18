@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using HktReview.Domain;
 
 namespace HktReview.IO;
@@ -15,9 +14,9 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
         return ReadFile(path).Decisions;
     }
 
-    public void Append(string showDirectory, SpeakerDecision decision, SpeakerExportContext? context = null)
+    public void Append(string showDirectory, SpeakerDecision decision, ExportContext? context = null)
     {
-        context ??= new SpeakerExportContext();
+        context ??= new ExportContext();
         var canonical = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SpeakerDecisions));
         var history = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SpeakerHistory));
         if (canonical.EndsWith(".ass", StringComparison.OrdinalIgnoreCase)
@@ -31,12 +30,7 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
         var collapsed = Collapse(JsonlLog.Read<SpeakerDecision>(history).Select(Normalize).ToList(), context.CueOrder);
         var lines = new List<string>
         {
-            JsonSerializer.Serialize(new SpeakerExportHeader
-            {
-                ShowId = context.ShowId,
-                HintsFile = context.HintsFile,
-                HintsSha256 = context.HintsSha256,
-            }, ReviewJson.Options),
+            JsonSerializer.Serialize(context.Header(), ReviewJson.Options),
         };
         lines.AddRange(collapsed.Select(item => JsonSerializer.Serialize(item, ReviewJson.Options)));
         JsonlLog.ReplaceRaw(canonical, lines);
@@ -44,14 +38,35 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
 
     internal static SpeakerDecision Normalize(SpeakerDecision decision)
     {
-        var parts = decision.Parts?.Select(part => part with
+        var speaker = decision.Speaker ?? decision.LegacyName;
+        var guest = decision.Guest;
+        if (speaker is not null && speaker.StartsWith("Guest:", StringComparison.Ordinal))
         {
-            Speaker = part.Speaker ?? part.LegacyName,
-            LegacyName = null,
+            guest = true;
+            speaker = speaker["Guest:".Length..].Trim();
+        }
+
+        var parts = decision.Parts?.Select(part =>
+        {
+            var partSpeaker = part.Speaker ?? part.LegacyName;
+            var partGuest = part.Guest;
+            if (partSpeaker is not null && partSpeaker.StartsWith("Guest:", StringComparison.Ordinal))
+            {
+                partGuest = true;
+                partSpeaker = partSpeaker["Guest:".Length..].Trim();
+            }
+
+            return part with
+            {
+                Speaker = partSpeaker,
+                Guest = partGuest,
+                LegacyName = null,
+            };
         }).ToList();
         return decision with
         {
-            Speaker = decision.Speaker ?? decision.LegacyName,
+            Speaker = speaker,
+            Guest = guest,
             LegacyName = null,
             Parts = parts,
         };
@@ -148,7 +163,13 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
         }
     }
 
-    private static (SpeakerExportHeader? Header, List<SpeakerDecision> Decisions) ReadFile(string path)
+    public ExportHeader? ReadHeader(string showDirectory)
+    {
+        var path = Path.Combine(showDirectory, ShowPaths.SpeakerDecisions);
+        return ReadFile(path).Header;
+    }
+
+    private static (ExportHeader? Header, List<SpeakerDecision> Decisions) ReadFile(string path)
     {
         if (!File.Exists(path))
         {
@@ -162,7 +183,7 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
             return (null, []);
         }
 
-        SpeakerExportHeader? header = null;
+        ExportHeader? header = null;
         var decisions = new List<SpeakerDecision>();
         if (trimmed[0] == '[')
         {
@@ -202,14 +223,14 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
         JsonElement element,
         string path,
         int lineNumber,
-        ref SpeakerExportHeader? header,
+        ref ExportHeader? header,
         List<SpeakerDecision> decisions)
     {
         try
         {
             if (IsHeader(element))
             {
-                header = element.Deserialize<SpeakerExportHeader>(ReviewJson.Options);
+                header = element.Deserialize<ExportHeader>(ReviewJson.Options);
                 return;
             }
 
@@ -262,23 +283,5 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
             .ThenBy(pair => pair.Value)
             .Select(pair => lines[pair.Value])
             .ToList();
-    }
-
-    private sealed record SpeakerExportHeader
-    {
-        [JsonPropertyName("record")]
-        public string Record { get; init; } = "header";
-
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        [JsonPropertyName("show_id")]
-        public string? ShowId { get; init; }
-
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        [JsonPropertyName("hints_file")]
-        public string? HintsFile { get; init; }
-
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        [JsonPropertyName("hints_sha256")]
-        public string? HintsSha256 { get; init; }
     }
 }

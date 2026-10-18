@@ -70,11 +70,15 @@ public class ReviewTests
         var live = CueFold.Apply(cues, []).Cues;
         var merge = ReviewEditor.Merge(live[0], live[1]);
         Assert.Equal(live[1].Identity, merge.Op!.WithStart);
-        Assert.Contains("Hello, everyone.", merge.Op.Text);
-        Assert.Contains(@"{\i1}Over here.{\i0}", merge.Op.Text);
+        Assert.Equal("Hello, everyone.", merge.Op.Text);
+        Assert.Equal(@"{\i1}Over here.{\i0}", merge.Op.AbsorbedText);
+        Assert.Equal("drop", merge.Op.AbsorbedAction);
+        Assert.Equal(live[0].CueId, merge.Op.CueId);
+        Assert.Equal(live[1].CueId, merge.Op.WithCueId);
 
         var merged = CueFold.Apply(cues, [merge.Op]);
         Assert.DoesNotContain(merged.Cues, cue => cue.Identity == live[1].Identity);
+        Assert.Equal("Hello, everyone.", merged.Cues.Single(cue => cue.Identity == live[0].Identity).Text);
         Assert.Equal(4, merged.Cues.Count);
 
         var splitTarget = merged.Cues.Single(cue => cue.Identity == "0:00:08.00");
@@ -118,10 +122,16 @@ public class ReviewTests
 
         var patchPath = Path.Combine(directory, "review_decisions.jsonl");
         var lines = File.ReadAllLines(patchPath);
-        Assert.Equal(2, lines.Length);
-        Assert.StartsWith("{\"op\":\"set_speaker\"", lines[0]);
-        Assert.Contains("\"name\":\"Kokoha Fujino\"", lines[0]);
-        Assert.StartsWith("{\"op\":\"set_text\"", lines[1]);
+        Assert.Equal(3, lines.Length);
+        Assert.StartsWith("{\"record\":\"header\"", lines[0]);
+        Assert.Contains("\"ass_file\":null", lines[0]);
+        Assert.Contains("\"show_id\":null", lines[0]);
+        Assert.StartsWith("{\"op\":\"set_speaker\"", lines[1]);
+        Assert.Contains("\"name\":\"Kokoha Fujino\"", lines[1]);
+        Assert.Contains("\"cue_id\":\"0\"", lines[1]);
+        Assert.StartsWith("{\"op\":\"set_text\"", lines[2]);
+        var history = File.ReadAllLines(Path.Combine(directory, ShowPaths.SubtitleHistory));
+        Assert.Equal(2, history.Length);
         Assert.Equal(before, File.ReadAllBytes(assPath));
 
         var arrayDir = CopySample();
@@ -220,12 +230,16 @@ public class ReviewTests
         Assert.False(SpeakerCatalog.AllowsSeed("Crowd"));
         Assert.False(SpeakerCatalog.AllowsSeed("Member"));
         Assert.True(SpeakerCatalog.AllowsSeed("Kokoha Eguchi"));
+        Assert.True(SpeakerCatalog.AllowsSeed("MC"));
         Assert.True(SpeakerCatalog.AllowsSeed("Guest:MC"));
         Assert.DoesNotContain("Member", entries);
         Assert.DoesNotContain("Note", entries);
+        Assert.Contains("Stagehand", SpeakerCatalog.PickerEntries(manifest, ["Stagehand", "Guest:MC"]));
+        Assert.DoesNotContain("Guest:MC", SpeakerCatalog.PickerEntries(manifest, ["Guest:MC"]));
         Assert.Null(SpeakerCatalog.PairWarning(manifest));
-        Assert.Equal("Guest:MC", SpeakerCatalog.GuestName("MC"));
-        Assert.Equal("Guest:MC", SpeakerCatalog.GuestName("Guest:MC"));
+        Assert.Equal(("MC", true), SpeakerCatalog.ParseGuest("MC"));
+        Assert.Equal(("MC", true), SpeakerCatalog.ParseGuest("Guest:MC"));
+        Assert.Null(SpeakerCatalog.ParseGuest("  "));
     }
 
     [Fact]
@@ -660,11 +674,15 @@ public class ReviewTests
         view.NudgeStartBackCoarseCommand.Execute(null);
         view.NudgeEndForwardFineCommand.Execute(null);
 
-        var patch = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
-        Assert.Contains("\"op\":\"retime\"", patch);
-        Assert.Contains("\"new_start\":\"0:00:07.90\"", patch);
-        Assert.Contains("\"new_end\":\"0:00:10.00\"", patch);
-        Assert.Contains("\"new_start\":\"0:00:07.90\"", patch);
+        var patch = new SubtitlePatchLog().Read(view.ShowDirectory!);
+        var retime = Assert.Single(patch);
+        Assert.Equal(PatchOpKind.Retime, retime.Op);
+        Assert.Equal("0:00:07.90", retime.NewStart);
+        Assert.Equal("0:00:10.01", retime.NewEnd);
+        var history = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory));
+        Assert.Equal(2, history.Length);
+        Assert.Contains("\"new_end\":\"0:00:10.00\"", history[0]);
+        Assert.Contains("\"new_end\":\"0:00:10.01\"", history[1]);
         var cue = view.Rows.Single(row => row.Cue.Identity == "0:00:08.00").Cue;
         Assert.Equal("0:00:07.90", cue.DisplayStart);
         Assert.Equal("0:00:10.01", cue.DisplayEnd);
@@ -694,7 +712,7 @@ public class ReviewTests
         var hint = HintJoin.ForCue(HintJoin.Index(hints, cues).ByCanonicalStart, cues[0]);
         var log = new SpeakerDecisionLog();
         var hash = HintsFingerprint.Sha256Hex(Path.Combine(directory, ShowPaths.HintJson));
-        var context = new SpeakerExportContext
+        var context = new ExportContext
         {
             ShowId = "sample-show",
             HintsFile = ShowPaths.HintJson,
@@ -765,7 +783,7 @@ public class ReviewTests
         log.Append(
             directory,
             ReviewEditor.Confirm(cue, hint, soloClean: true).Decision!,
-            new SpeakerExportContext
+            new ExportContext
             {
                 ShowId = "250510",
                 HintsFile = ShowPaths.HintJson,
@@ -897,7 +915,11 @@ public class ReviewTests
         Assert.Equal(2, after.Length);
         Assert.Contains("\"action\":\"confirm\"", after[1]);
         Assert.Contains("\"text_mismatch\":true", after[1]);
+        Assert.Contains("\"note\":\"text mismatch\"", after[1]);
         Assert.Contains("\"speaker\":\"Kokoha Fujino\"", after[1]);
+        var notePatch = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"op\":\"note\"", notePatch);
+        Assert.Contains("\"comment\":\"text mismatch\"", notePatch);
 
         view.Selected = view.Rows[1];
         view.TextMismatchCommand.Execute(null);
@@ -917,6 +939,211 @@ public class ReviewTests
             .Single(line => line.Contains("\"action\":\"split\""));
         Assert.Contains("\"text_mismatch\":true", split);
         Assert.Contains("\"cue_start\":\"0:00:01.00\"", split);
+    }
+
+    [Fact]
+    public void SubtitleExportCollapsesRetimesAndKeepsNotes()
+    {
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        var cues = CueFold.Apply(new AssDialogueReader().Read(assPath), []).Cues;
+        var log = new SubtitlePatchLog();
+        var context = new ExportContext
+        {
+            ShowId = "sample-show",
+            AssFile = "sample.en.ass",
+            AssSha256 = HintsFingerprint.Sha256Hex(assPath),
+        };
+        var cue = cues[0];
+        log.Append(directory, ReviewEditor.NudgeEdge(cue, start: true, -0.10).Op!, context);
+        var once = CueFold.Apply(new AssDialogueReader().Read(assPath), log.Read(directory)).Cues[0];
+        log.Append(directory, ReviewEditor.NudgeEdge(once, start: true, -0.10).Op!, context);
+        var twice = CueFold.Apply(new AssDialogueReader().Read(assPath), log.Read(directory)).Cues[0];
+        log.Append(directory, ReviewEditor.NudgeEdge(twice, start: true, -0.10).Op!, context);
+        log.Append(directory, ReviewEditor.SetSpeaker(cue, "Kokoha Eguchi").Op!, context);
+        log.Append(directory, ReviewEditor.SetSpeaker(cue, "Kokoha Fujino").Op!, context);
+        log.Append(directory, ReviewEditor.AddNote(cue, "check audio: overlap").Op!, context);
+
+        var canonical = log.Read(directory);
+        Assert.Equal(3, canonical.Count);
+        Assert.Equal(PatchOpKind.Retime, canonical[0].Op);
+        Assert.Equal("0:00:00.70", canonical[0].NewStart);
+        Assert.Equal(PatchOpKind.SetSpeaker, canonical[1].Op);
+        Assert.Equal("Kokoha Fujino", canonical[1].Name);
+        Assert.Equal(PatchOpKind.Note, canonical[2].Op);
+        Assert.Equal("check audio: overlap", canonical[2].Comment);
+        var header = log.ReadHeader(directory);
+        Assert.Equal("sample-show", header!.ShowId);
+        Assert.Equal("sample.en.ass", header.AssFile);
+        Assert.Equal(context.AssSha256, header.AssSha256);
+        Assert.Equal(6, File.ReadAllLines(Path.Combine(directory, ShowPaths.SubtitleHistory)).Length);
+        var folded = CueFold.Apply(new AssDialogueReader().Read(assPath), canonical).Cues[0];
+        Assert.Equal("Hello, everyone.", folded.Text);
+        Assert.Equal("check audio: overlap", folded.Notes);
+        Assert.Equal("0:00:00.70", folded.DisplayStart);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+    }
+
+    [Fact]
+    public void HeldEdgeNudgeWritesOneRetime()
+    {
+        var (view, _) = OpenView();
+        view.Selected = view.Rows[0];
+        view.PreviewNudgeEdge(startEdge: true, -0.10);
+        view.PreviewNudgeEdge(startEdge: true, -0.10);
+        view.PreviewNudgeEdge(startEdge: true, -0.10);
+        Assert.Equal("0:00:00.70", view.Rows[0].Start);
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch)));
+        view.CommitRetimeGesture();
+
+        var ops = new SubtitlePatchLog().Read(view.ShowDirectory!);
+        var retime = Assert.Single(ops);
+        Assert.Equal("0:00:00.70", retime.NewStart);
+        Assert.Equal("0:00:03.20", retime.NewEnd);
+        Assert.Equal("0", retime.CueId);
+        Assert.Single(File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory)));
+        Assert.Equal("0:00:00.70", view.Rows[0].Start);
+    }
+
+    [Fact]
+    public void NoteDoesNotChangeTextAndGuestIsASeparateField()
+    {
+        var (view, _) = OpenView();
+        var before = File.ReadAllBytes(Path.Combine(view.ShowDirectory!, "sample.en.ass"));
+        view.Selected = view.Rows[0];
+        view.NoteText = "check audio: overlap";
+        view.AddNoteCommand.Execute(null);
+        var noted = view.Rows.Single(row => row.Cue.Identity == "0:00:01.00");
+        Assert.Equal("Hello, everyone.", noted.Text);
+        Assert.Equal("check audio: overlap", noted.Cue.Notes);
+        Assert.Contains("check audio: overlap", view.Detail);
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)));
+
+        view.GuestText = "Guest:MC";
+        view.FixCommand.Execute(null);
+        var guestLine = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\":\"fix\""));
+        Assert.Contains("\"speaker\":\"MC\"", guestLine);
+        Assert.Contains("\"guest\":true", guestLine);
+        Assert.Contains("\"off_cast\":false", guestLine);
+        Assert.Contains("\"note\":\"check audio: overlap\"", guestLine);
+        Assert.DoesNotContain("Guest:", guestLine);
+        Assert.Equal("MC (guest)", view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").NameText);
+        var speakerOp = new SubtitlePatchLog().Read(view.ShowDirectory!).Single(op => op.Op == PatchOpKind.SetSpeaker);
+        Assert.Equal("MC", speakerOp.Name);
+        Assert.True(speakerOp.Guest);
+
+        view.Selected = view.Rows[4];
+        Assert.Equal("", view.GuestText);
+        view.SelectedSpeaker = "Stagehand";
+        Assert.Contains("not in the show cast", view.Status);
+        view.FixCommand.Execute(null);
+        var offCast = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"speaker\":\"Stagehand\""));
+        Assert.Contains("\"guest\":false", offCast);
+        Assert.Contains("\"off_cast\":true", offCast);
+        Assert.Contains("not in the show cast", view.Status);
+        Assert.Contains("not in the show cast", view.Detail);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(view.ShowDirectory!, "sample.en.ass")));
+    }
+
+    [Fact]
+    public void StaleAssHashRefusesThePatchAndAHeaderlessFileStillFolds()
+    {
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        File.WriteAllText(
+            Path.Combine(directory, ShowPaths.SubtitlePatch),
+            """
+            {"record":"header","show_id":"sample-show","ass_file":"old.ass","ass_sha256":"deadbeef","hints_file":null,"hints_sha256":null}
+            {"op":"set_text","start":"0:00:01.00","cue_id":"0","text":"STALE"}
+
+            """);
+        var view = new MainWindowViewModel(
+            new FakeClock { PositionSeconds = 1, DurationSeconds = 12 },
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(directory, "session.json")));
+        view.OpenPack(directory);
+        Assert.Contains("Refusing to apply review_decisions.jsonl", view.Status);
+        Assert.Contains("old.ass", view.Status);
+        Assert.Contains("deadbeef", view.Status);
+        Assert.Equal("Hello, everyone.", view.Rows[0].Text);
+        view.Selected = view.Rows[0];
+        view.EditorText = "Nope";
+        view.SetTextCommand.Execute(null);
+        Assert.Contains("Refusing to apply", view.Status);
+        Assert.Equal("Hello, everyone.", view.Rows[0].Text);
+        Assert.Contains("\"text\":\"STALE\"", File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch)));
+
+        var legacy = CopySample();
+        File.WriteAllText(
+            Path.Combine(legacy, ShowPaths.SubtitlePatch),
+            "{\"op\":\"set_text\",\"start\":\"0:00:01.00\",\"text\":\"Edited\"}\n");
+        var legacyView = new MainWindowViewModel(
+            new FakeClock { PositionSeconds = 1, DurationSeconds = 12 },
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(legacy, "session.json")));
+        legacyView.OpenPack(legacy);
+        Assert.Equal("Edited", legacyView.Rows[0].Text);
+        legacyView.Selected = legacyView.Rows[0];
+        legacyView.EditorText = "Again";
+        legacyView.SetTextCommand.Execute(null);
+        Assert.Equal("Again", legacyView.Rows[0].Text);
+        var history = File.ReadAllText(Path.Combine(legacy, ShowPaths.SubtitleHistory));
+        Assert.Contains("\"text\":\"Edited\"", history);
+        Assert.Contains("\"text\":\"Again\"", history);
+        var canonical = File.ReadAllLines(Path.Combine(legacy, ShowPaths.SubtitlePatch));
+        Assert.StartsWith("{\"record\":\"header\"", canonical[0]);
+        Assert.Contains("\"ass_sha256\":\"", canonical[0]);
+        Assert.Contains("\"show_id\":\"sample-show\"", canonical[0]);
+        Assert.DoesNotContain("Edited", string.Join('\n', canonical));
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(legacy, "sample.en.ass")));
+    }
+
+    [Fact]
+    public void CueIdWinsWhenStartsCollideAndGuestPrefixStillReads()
+    {
+        var shared = "0:00:01.00";
+        var cues = new[]
+        {
+            new AssCue(0, shared, "0:00:02.00", "Default", "Kokoha Eguchi", 0, 0, 0, "", "One", CueKind.Speech, "0"),
+            new AssCue(0, shared, "0:00:03.00", "Default", "Kokoha Fujino", 0, 0, 0, "", "Two", CueKind.Speech, "1"),
+        };
+        var ambiguous = CueFold.Apply(cues, [new PatchOp { Op = PatchOpKind.SetText, Start = shared, Text = "Nope" }]);
+        Assert.Contains(ambiguous.Warnings, warning => warning.Contains("cue_id is required", StringComparison.Ordinal));
+        Assert.Equal("One", ambiguous.Cues[0].Text);
+        Assert.Equal("Two", ambiguous.Cues[1].Text);
+
+        var targeted = CueFold.Apply(cues, [new PatchOp { Op = PatchOpKind.SetText, Start = shared, CueId = "1", Text = "Second" }]);
+        Assert.Empty(targeted.Warnings);
+        Assert.Equal("One", targeted.Cues[0].Text);
+        Assert.Equal("Second", targeted.Cues[1].Text);
+
+        var guest = CueFold.Apply(
+            [new AssCue(0, shared, "0:00:02.00", "Default", "Member", 0, 0, 0, "", "Hi", CueKind.Speech, "0")],
+            [new PatchOp { Op = PatchOpKind.SetSpeaker, Start = shared, CueId = "0", Name = "Guest:MC" }]);
+        Assert.Equal("MC", guest.Cues[0].Name);
+        Assert.True(guest.Cues[0].Guest);
+
+        var directory = CopySample();
+        Directory.CreateDirectory(Path.Combine(directory, "review"));
+        File.WriteAllText(
+            Path.Combine(directory, ShowPaths.SpeakerDecisions),
+            "{\"action\":\"fix\",\"cue_start\":\"0:00:01.00\",\"speaker\":\"Guest:MC\",\"solo_clean\":true,\"text_mismatch\":false}\n");
+        var read = Assert.Single(new SpeakerDecisionLog().Read(directory));
+        Assert.Equal("MC", read.Speaker);
+        Assert.True(read.Guest);
     }
 
     private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null)

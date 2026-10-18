@@ -39,7 +39,25 @@ public static class CueFold
                     {
                         if (op.Name is not null)
                         {
-                            cue.Name = op.Name;
+                            var name = op.Name;
+                            var guest = op.Guest == true;
+                            if (name.StartsWith("Guest:", StringComparison.Ordinal))
+                            {
+                                guest = true;
+                                name = name["Guest:".Length..].Trim();
+                            }
+
+                            cue.Name = name;
+                            cue.Guest = guest;
+                        }
+                    });
+                    break;
+                case PatchOpKind.Note:
+                    Mutate(working, spent, op, warnings, cue =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(op.Comment))
+                        {
+                            cue.Notes.Add(op.Comment);
                         }
                     });
                     break;
@@ -71,7 +89,7 @@ public static class CueFold
 
     private static void Retime(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
     {
-        var cue = Find(cues, spent, op.Start, warnings);
+        var cue = Find(cues, spent, op, warnings);
         if (cue is null)
         {
             return;
@@ -98,7 +116,7 @@ public static class CueFold
         List<string> warnings,
         Action<MutableCue> change)
     {
-        var cue = Find(cues, spent, op.Start, warnings);
+        var cue = Find(cues, spent, op, warnings);
         if (cue is null)
         {
             return;
@@ -114,7 +132,7 @@ public static class CueFold
 
     private static void Delete(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
     {
-        var cue = Find(cues, spent, op.Start, warnings);
+        var cue = Find(cues, spent, op, warnings);
         if (cue is null)
         {
             return;
@@ -126,7 +144,7 @@ public static class CueFold
 
     private static void Merge(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
     {
-        var survivor = Find(cues, spent, op.Start, warnings);
+        var survivor = Find(cues, spent, op, warnings);
         if (survivor is null)
         {
             return;
@@ -135,7 +153,10 @@ public static class CueFold
         MutableCue? consumed = null;
         if (!string.IsNullOrWhiteSpace(op.WithStart))
         {
-            consumed = Find(cues, spent, op.WithStart, warnings);
+            consumed = string.IsNullOrEmpty(op.WithCueId)
+                ? Find(cues, spent, op.WithStart, warnings)
+                : cues.FirstOrDefault(cue => !cue.Removed && cue.CueId == op.WithCueId)
+                    ?? Find(cues, spent, op.WithStart, warnings);
         }
 
         if (!string.IsNullOrWhiteSpace(op.NewStart))
@@ -167,7 +188,7 @@ public static class CueFold
 
     private static void Split(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
     {
-        var parent = Find(cues, spent, op.Start, warnings);
+        var parent = Find(cues, spent, op, warnings);
         if (parent is null)
         {
             return;
@@ -187,13 +208,15 @@ public static class CueFold
             var child = new MutableCue
             {
                 Identity = identity,
+                CueId = part.CueId ?? (index == 0 ? parent.CueId : parent.CueId + "." + index),
                 Order = parent.Order,
                 SubOrder = index,
                 Layer = part.Layer ?? parent.Layer,
                 DisplayStart = part.Start,
                 DisplayEnd = part.End,
                 Style = part.Style ?? parent.Style,
-                Name = part.Name ?? parent.Name,
+                Name = BareName(part.Name ?? parent.Name, part.Guest, out var guest),
+                Guest = guest || (part.Guest is null && parent.Guest && part.Name is null),
                 MarginL = part.MarginL ?? parent.MarginL,
                 MarginR = part.MarginR ?? parent.MarginR,
                 MarginV = part.MarginV ?? parent.MarginV,
@@ -230,13 +253,15 @@ public static class CueFold
         cues.Add(new MutableCue
         {
             Identity = op.Start,
+            CueId = string.IsNullOrEmpty(op.CueId) ? "insert:" + op.Start : op.CueId,
             Order = nextOrder++,
+            Guest = op.Guest == true || (op.Name?.StartsWith("Guest:", StringComparison.Ordinal) ?? false),
             SubOrder = 0,
             Layer = op.Layer ?? 0,
             DisplayStart = op.Start,
             DisplayEnd = op.NewEnd,
             Style = style,
-            Name = op.Name ?? "",
+            Name = BareName(op.Name ?? "", op.Guest, out _),
             MarginL = op.MarginL ?? 0,
             MarginR = op.MarginR ?? 0,
             MarginV = op.MarginV ?? 0,
@@ -247,6 +272,23 @@ public static class CueFold
         });
     }
 
+    private static MutableCue? Find(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
+    {
+        if (!string.IsNullOrEmpty(op.CueId))
+        {
+            var byId = cues.FirstOrDefault(cue => !cue.Removed && cue.CueId == op.CueId);
+            if (byId is not null)
+            {
+                return byId;
+            }
+
+            warnings.Add($"No cue with cue_id {op.CueId} (start {op.Start}).");
+            return null;
+        }
+
+        return Find(cues, spent, op.Start, warnings);
+    }
+
     private static MutableCue? Find(List<MutableCue> cues, HashSet<string> spent, string start, List<string> warnings)
     {
         if (IsSpent(spent, start))
@@ -255,10 +297,16 @@ public static class CueFold
             return null;
         }
 
-        var exact = cues.FirstOrDefault(cue => !cue.Removed && cue.Identity == start);
-        if (exact is not null)
+        var exact = cues.Where(cue => !cue.Removed && cue.Identity == start).ToList();
+        if (exact.Count == 1)
         {
-            return exact;
+            return exact[0];
+        }
+
+        if (exact.Count > 1)
+        {
+            warnings.Add($"More than one cue starts at {start}; cue_id is required.");
+            return null;
         }
 
         var matches = cues
@@ -269,8 +317,22 @@ public static class CueFold
             return matches[0];
         }
 
-        warnings.Add($"No cue with start {start}.");
+        warnings.Add(matches.Count > 1
+            ? $"More than one cue starts at {start}; cue_id is required."
+            : $"No cue with start {start}.");
         return null;
+    }
+
+    private static string BareName(string name, bool? guest, out bool isGuest)
+    {
+        isGuest = guest == true;
+        if (name.StartsWith("Guest:", StringComparison.Ordinal))
+        {
+            isGuest = true;
+            return name["Guest:".Length..].Trim();
+        }
+
+        return name;
     }
 
     private static void ApplyPreservation(MutableCue cue, PatchOp op)
@@ -329,6 +391,8 @@ public static class CueFold
     {
         public required string Identity { get; init; }
 
+        public string CueId { get; init; } = "";
+
         public int Order { get; init; }
 
         public int SubOrder { get; init; }
@@ -342,6 +406,10 @@ public static class CueFold
         public required string Style { get; set; }
 
         public required string Name { get; set; }
+
+        public bool Guest { get; set; }
+
+        public List<string> Notes { get; } = [];
 
         public int MarginL { get; set; }
 
@@ -362,6 +430,7 @@ public static class CueFold
         public static MutableCue From(AssCue cue, int order) => new()
         {
             Identity = cue.Start,
+            CueId = string.IsNullOrEmpty(cue.CueId) ? order.ToString() : cue.CueId,
             Order = order,
             SubOrder = 0,
             Layer = cue.Layer,
@@ -393,6 +462,9 @@ public static class CueFold
             Effect,
             Text,
             Kind,
-            WasRetimed);
+            WasRetimed,
+            CueId,
+            Guest,
+            string.Join("\n", Notes));
     }
 }

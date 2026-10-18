@@ -19,7 +19,10 @@ public sealed record EffectiveCue(
     string Effect,
     string Text,
     CueKind Kind,
-    bool WasRetimed)
+    bool WasRetimed,
+    string CueId = "",
+    bool Guest = false,
+    string Notes = "")
 {
     public string? OldStart => WasRetimed ? Identity : null;
 

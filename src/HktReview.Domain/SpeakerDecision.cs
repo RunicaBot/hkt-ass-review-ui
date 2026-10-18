@@ -14,6 +14,9 @@ public sealed record SpeakerDecision
     [JsonPropertyName("cue_start")]
     public required string CueStart { get; init; }
 
+    [JsonPropertyName("cue_id")]
+    public string? CueId { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("cue_end")]
     public string? CueEnd { get; init; }
@@ -24,6 +27,14 @@ public sealed record SpeakerDecision
 
     [JsonPropertyName("speaker_display")]
     public string? SpeakerDisplay { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    [JsonPropertyName("guest")]
+    public bool Guest { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    [JsonPropertyName("off_cast")]
+    public bool OffCast { get; init; }
 
     [JsonPropertyName("name")]
     public string? LegacyName { get; init; }
@@ -46,6 +57,9 @@ public sealed record SpeakerDecision
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("text_mismatch")]
     public bool TextMismatch { get; init; }
+
+    [JsonPropertyName("note")]
+    public string? Note { get; init; }
 
     [JsonPropertyName("parts")]
     public IReadOnlyList<SpeakerPart>? Parts { get; init; }
@@ -83,6 +97,13 @@ public sealed record SpeakerPart
 
     [JsonPropertyName("speaker_display")]
     public string? SpeakerDisplay { get; init; }
+
+    [JsonPropertyName("cue_id")]
+    public string? CueId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    [JsonPropertyName("guest")]
+    public bool Guest { get; init; }
 
     [JsonPropertyName("name")]
     public string? LegacyName { get; init; }

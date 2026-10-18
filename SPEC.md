@@ -17,12 +17,12 @@ The app writes sibling patch files. The ASS file stays byte-for-byte unchanged. 
 - Playback speed steps: 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×.
 - Cue list click seeks to that cue's displayed start.
 - Every cue row shows Name. Players hide Name; this list does not.
-- Edits: retime, merge, split, delete, set text, set speaker, insert.
+- Edits: retime, merge, split, delete, set text, set speaker, insert, and a non-editing note.
 - Optional diarizer hints, joined on Start.
-- Speaker picker: `show.json` members, `Guest:<name>`, Crowd, All, Unknown.
+- Speaker picker: `show.json` members, then names on the ASS that are not in that cast, then All, Multiple, Crowd, Unknown. A Guest box stores the name and a `guest` flag separately.
 - Kokoha pair and Yuka pair stay distinct.
-- Subtitle decisions append to `<show>/review_decisions.jsonl`.
-- Speaker decisions append to `<show>/review/speaker_decisions.jsonl`.
+- Subtitle decisions: `<show>/review_decisions.jsonl` is the file to apply (header, then collapsed ops). `<show>/review_decisions.history.jsonl` is the raw audit log.
+- Speaker decisions: `<show>/review/speaker_decisions.jsonl` is the file to join (same header, then one decision per cue). `<show>/review/speaker_decisions.history.jsonl` is the raw speaker log.
 
 ## Out of v1
 
@@ -58,12 +58,13 @@ The feedback pack is the show workdir. Video is bound from local storage and is 
 <show>/
   show.json
   <ass path from show.json>          # read-only
-  review_decisions.jsonl             # subtitle patch; created on first edit
+  review_decisions.jsonl             # canonical subtitle patch; header + collapsed ops
+  review_decisions.history.jsonl     # raw subtitle log; not the file to apply
   diarization/
     speaker_hints.tsv                # optional
     speaker_hints.json               # optional twin
   review/
-    speaker_decisions.jsonl          # canonical speaker export; one final line per cue
+    speaker_decisions.jsonl          # canonical speaker export; same header, one final line per cue
     speaker_decisions.history.jsonl  # raw speaker log; not the Diarizer join file
 ```
 
@@ -76,7 +77,7 @@ The feedback pack is the show workdir. Video is bound from local storage and is 
 | `title` | yes | Window title |
 | `ass` | yes | ASS path relative to the show directory |
 | `members` | yes | `{ "name", "ja", "nickname?" }`. `name` is the canonical English full name written into ASS Name and into `speaker`. `nickname` is the short label shown in the picker |
-| `id` | no | Stable id for the session store, the spot-check sample, and the speaker-export header |
+| `id` | no | Stable id for the session store, the spot-check sample, and the export header (`show_id`) |
 | `video` | no | Default video path, relative or absolute, used when that file exists |
 
 Unknown JSON properties are ignored. A missing `show.json` still opens the video and the ASS if the reviewer picks both files, and the picker falls back to Crowd, All, Unknown, Guest, plus Name values already on cues. The status line says the member list is incomplete.
@@ -97,13 +98,13 @@ Session memory (last video path, last speed) lives outside the pack, under the p
 
 **Transport.** Play, pause, seek bar, and the speed steps above. Previous / next cue move the playhead to the neighboring displayed start. The time readout is media time on the LOD file.
 
-**Cue list.** One row per displayed cue, including top notes. Columns are start, end, Name, raw Text, hint name, confidence. Name is always present, including Crowd, All, Member, Note, Unknown, and `Guest:…`. An empty Name renders as an empty cell with a warning chip. Click seeks to the displayed start, including a second click on the row that is already selected. Clicking the Name cell of a speech cue also opens the speaker grid. The active row is the cue whose displayed interval contains the playhead. On overlap, the earlier displayed start wins, then list order.
+**Cue list.** One row per displayed cue, including top notes. Columns are start, end, Name, raw Text, hint name, confidence. Name is always present, including Crowd, All, Member, Note, and Unknown. A guest is the bare name plus ` (guest)` in the list. An empty Name renders as an empty cell with a warning chip. Click seeks to the displayed start, including a second click on the row that is already selected. Clicking the Name cell of a speech cue also opens the speaker grid. The active row is the cue whose displayed interval contains the playhead. On overlap, the earlier displayed start wins, then list order.
 
-**Cue editor.** Raw Text is the ASS Text field, override tags included. The list shows that same raw string so tags stay visible. Actions: set in to playhead, set out to playhead, nudge the whole cue ±0.10 s and ±0.01 s (one centisecond), nudge only the start or only the end by those same steps, split at playhead, merge with the next displayed cue, delete, insert at playhead, set speaker. Start −/+0.10 is `Q`/`W`. End −/+0.10 is `E`/`R`. Shift uses the 0.01 s step. A nudge that would put the start at or after the end, or before zero, is refused. Either nudge appends a `retime` with both `new_start` and `new_end`. Insert of a top note uses Style `Note`, Name `Note`, and a Text that contains `{\an8}`.
+**Cue editor.** Raw Text is the ASS Text field, override tags included. The list shows that same raw string so tags stay visible. Actions: set in to playhead, set out to playhead, nudge the whole cue ±0.10 s and ±0.01 s (one centisecond), nudge only the start or only the end by those same steps, split at playhead, merge with the next displayed cue, delete, insert at playhead, set speaker, add a note. Start −/+0.10 is `Q`/`W`. End −/+0.10 is `E`/`R`. Shift uses the 0.01 s step. A nudge that would put the start at or after the end, or before zero, is refused and does not move the preview. Holding `Q`/`W`/`E`/`R` previews the edge and writes one `retime` on release. The matching buttons write one `retime` per click. Insert of a top note uses Style `Note`, Name `Note`, and a Text that contains `{\an8}`. **Add note** writes a non-editing `note` op (`check audio: …` is the watermark). It does not change Text, times, or Name.
 
-**Speaker picker.** Shown for speech cues. Hidden for Style `Note`. Entries are every `members[].name` in file order, then `All`, `Multiple`, `Crowd`, `Unknown`, and a Guest box. The opened menu is a grid of those entries, in that order, wide enough to show several columns at the current window size. A unique `nickname` is the button text; the value stored is still `members[].name`. A search box filters without reordering and also matches that nickname. Arrow keys move through the grid, Enter picks, and Esc closes. `Guest:` is prefixed to the trimmed text (`Guest:MC`). A value that already starts with `Guest:` is kept as typed. `Member` and `Note` are legal Name values already stored on cues; they are not extra picker rows.
+**Speaker picker.** Shown for speech cues. Hidden for Style `Note`. Entries are every `members[].name` in file order, then any cue Name that is not in that cast, then `All`, `Multiple`, `Crowd`, `Unknown`, and a Guest box. The opened menu is a grid of those entries, in that order, wide enough to show several columns at the current window size. A unique `nickname` is the button text; the value stored is still `members[].name`. A search box filters without reordering and also matches that nickname. Arrow keys move through the grid, Enter picks, and Esc closes. The Guest box is the escape hatch: the export stores the bare name and `"guest": true`. A typed `Guest:` prefix is stripped and still means guest. Choosing a name that is not in the cast warns on the status line and in the detail, and the export sets `"off_cast": true`. `Member` and `Note` are legal Name values already stored on cues; they are not extra picker rows.
 
-`All`, `Multiple`, and `Crowd` are stored like any other speaker (ASS Name and the speaker log). They are never enrollment seeds: `solo_clean` is false even if the checkbox was on. `Unknown`, `Member`, and `Note` are not seeds either. A single named speaker, including `Guest:…`, defaults `solo_clean` to true.
+`All`, `Multiple`, and `Crowd` are stored like any other speaker (ASS Name and the speaker log). They are never enrollment seeds: `solo_clean` is false even if the checkbox was on. `Unknown`, `Member`, and `Note` are not seeds either. A single named speaker, including a guest, defaults `solo_clean` to true.
 
 An untouched `Member` line (Name is `Member` and that cue has no speaker decision) is drawn in amber with a dot. A cue with any speaker decision shows a check, including a `Member` line the reviewer marked `unsure`. A saved `solo_clean` adds `S` on that mark. A saved `text_mismatch` adds `≠`. `C` confirms the current hint. `S` toggles `solo_clean` when the subject is allowed to be a seed, and writes that bool immediately when the cue already has a speaker decision. `M` toggles `text_mismatch`. Neither key fires while a text box or the speaker grid has focus.
 
@@ -140,55 +141,86 @@ Name is an English full name from `show.json`, or one of `Crowd`, `All`, `Member
 
 **Canonical times** are used for new timestamps and for joining hints: hours with no leading zero except `0` itself, two-digit minutes, seconds, and centiseconds, dot before centiseconds (`0:01:02.30`). Two strings are the same instant when their canonical forms match. The identity field still stores the verbatim original Start.
 
-The in-memory fold applies `review_decisions.jsonl` in file order for display. The fold is not written back to the ASS.
+The in-memory fold applies the canonical subtitle file in file order for display. The fold is not written back to the ASS.
+
+## One export header
+
+Both canonical files start with the same metadata record. It has no `op` and no `action`. `at` stays on each op and decision (ISO-8601 UTC) and is not in the header.
+
+```json
+{"record":"header","show_id":"250423","ass_file":"250423.en.ass","ass_sha256":"<hex>","hints_file":"diarization/speaker_hints.json","hints_sha256":"<hex>"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `show_id` | `show.json` `id`, or null |
+| `ass_file` | `show.json` `ass` (the relative path the decisions were made against), or null |
+| `ass_sha256` | SHA-256 of that ASS file's bytes, lowercase hex, or null |
+| `hints_file` | Pack-relative hints file actually loaded (JSON when it parses, otherwise the TSV), or null |
+| `hints_sha256` | SHA-256 of that hints file, lowercase hex, or null |
+
+All five values are always written. Null means the pack had no `show.json` id, no ASS path, or no hints file. A file with no header is a first-version log: the reader still applies it. When `ass_sha256` is present and does not match the opened ASS, the app does not apply that file and does not append to it. The status line names the file, the ASS path in the header, and both hashes. One side can be refused while the other still applies.
 
 ## Subtitle patch
 
-Path: `<show>/review_decisions.jsonl`, next to the working files inside the show directory. It is a sibling of the ASS, not a rewrite of the ASS.
+`<show>/review_decisions.jsonl` is the only subtitle file to apply. It is a sibling of the ASS, not a rewrite of the ASS. The writer rewrites it as:
 
-The v1 writer appends UTF-8 JSONL (no BOM, one object per line, `\n` terminated). It creates the file on the first edit and does not rewrite earlier lines. A file whose first non-whitespace byte is `[` is a JSON array of the same objects; the reader accepts that form so a hand-edited array still folds. The writer does not emit the array form.
+1. The header above, then
+2. Collapsed ops, in the order they first survived.
 
-Each object is a `PatchOp`. `at` is optional ISO-8601 UTC. File order is the apply order.
+`<show>/review_decisions.history.jsonl` is the raw audit log. A held `Q`/`W`/`E`/`R` is one history line, written on release. Button clicks append one line each. The history file is not the apply file. The first time the writer sees a header-less `review_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file.
+
+Collapse keeps the last `retime`, the last `set_text`, and the last `set_speaker` for a cue. The cue key is `cue_id` when present. A line that has only `start` uses that start's `cue_id` when the log associates the start with exactly one `cue_id`, so an older line and a new line for the same cue collapse together. Otherwise the key is `start`. `note`, `merge`, `split`, `insert`, and `delete` are kept. A `delete` does not drop earlier notes.
+
+UTF-8 JSONL, no BOM, one object per line, `\n` terminated. A file whose first non-whitespace byte is `[` is a JSON array of the same objects; the reader accepts that form. The writer does not emit the array form.
+
+Each object is a `PatchOp`. `at` is optional ISO-8601 UTC. File order is the apply order. `start` is the original ASS Start. `cue_id` is the 0-based Dialogue index (`"0"`, `"1"`, …). An insert uses `insert:<start>`. Split part 0 keeps the parent `cue_id`; the next part is `parent.1`. Apply prefers `cue_id`. If it is missing and more than one cue shares `start`, the op is not applied and the status line says `cue_id is required`. An unknown `cue_id` is reported and is not matched to a different cue with the same start.
 
 | `op` | Required fields | Effect |
 | --- | --- | --- |
-| `retime` | `start`, `old_start`, `new_start`, `new_end`, plus preservation fields | Change displayed start and end |
-| `merge` | `start`, `with_start`, `new_start`, `new_end`, `text`, plus preservation fields | Keep `start`, drop `with_start`, set the combined text and range |
-| `split` | `start`, `parts` | Replace the cue with parts. Part 0 keeps identity `start`. Later parts are new cues identified by their own `start` |
-| `delete` | `start` | Remove the cue. Include `old_start` when the cue was already retimed |
-| `set_text` | `start`, `text`, plus preservation fields | Replace Text. Include `old_start` when already retimed |
-| `set_speaker` | `start`, `name`, plus preservation fields | Replace Name. Include `old_start` when already retimed |
-| `insert` | `start`, `new_end`, `layer`, `style`, `name`, `margin_l`, `margin_r`, `margin_v`, `effect`, `text` | Add a cue that has no original Dialogue line. `start` is its identity. No `old_start` |
+| `retime` | `start`, `cue_id`, `old_start`, `new_start`, `new_end`, plus preservation fields | Change displayed start and end |
+| `merge` | `start`, `cue_id`, `with_start`, `new_start`, `new_end`, `text`, `absorbed_text`, `absorbed_action`, plus preservation fields | Keep the survivor. `text` is the survivor text only. `absorbed_text` is not written into the cue. `absorbed_action` is `drop` |
+| `split` | `start`, `cue_id`, `parts` | Replace the cue with parts. Part 0 keeps identity `start`. Later parts are new cues identified by their own `start` |
+| `delete` | `start`, `cue_id` | Remove the cue. Include `old_start` when the cue was already retimed |
+| `set_text` | `start`, `cue_id`, `text`, plus preservation fields | Replace Text. Include `old_start` when already retimed |
+| `set_speaker` | `start`, `cue_id`, `name`, plus preservation fields | Replace Name. `name` is the bare name. `guest` and `off_cast` are separate booleans when the op sets them |
+| `insert` | `start`, `cue_id`, `new_end`, `layer`, `style`, `name`, `margin_l`, `margin_r`, `margin_v`, `effect`, `text` | Add a cue. `cue_id` is `insert:<start>`. No `old_start` |
+| `note` | `start`, `cue_id`, `comment` | Append the comment for the reviewer. Text, times, and Name stay |
 
-`old_start` is the original Start, the same value as `start`. It is present on `retime`, and on every later op for a cue whose displayed timing already differs from the original Start.
+`old_start` is the original Start, the same value as `start`. It is present on `retime`, and on every later editing op for a cue whose displayed timing already differs from the original Start.
 
 Preservation fields are `layer`, `style`, `margin_l`, `margin_r`, `margin_v`, and `effect`, copied from the source Dialogue line. Override tags inside Text travel with `text`. The editor saves the raw Text string and does not strip `{\…}` tags. v1 does not offer a control that changes layer, margins, or effect; the fields are copied so a merge step can keep them.
 
-`parts[]` objects use `start`, `end`, `name`, and `text`. Omitted style, layer, margins, and effect on a part mean "copy from the parent cue".
+`parts[]` objects use `start`, `end`, `cue_id`, `name`, `guest`, and `text`. Omitted style, layer, margins, and effect on a part mean "copy from the parent cue".
 
 An `insert` whose `start` matches an existing identity is refused and is not appended.
 
+A `note` is the comment Subtitleist sees (`check audio: …`). The same string is copied onto the speaker decision's `note` when that cue already has a decision, or when `M` sets `text_mismatch`. `text_mismatch` stays the boolean on the speaker decision. The two files share one comment; they are not two schemas.
+
 ```jsonl
-{"op":"retime","start":"0:00:01.00","old_start":"0:00:01.00","new_start":"0:00:01.20","new_end":"0:00:03.40","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
-{"op":"set_text","start":"0:00:01.00","old_start":"0:00:01.00","text":"Hello, everyone.","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
-{"op":"set_speaker","start":"0:00:03.20","name":"Kokoha Fujino","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
-{"op":"merge","start":"0:00:01.00","old_start":"0:00:01.00","with_start":"0:00:03.20","new_start":"0:00:01.20","new_end":"0:00:05.00","text":"Hello, everyone. {\\i1}Over here.{\\i0}","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
-{"op":"split","start":"0:00:08.00","parts":[{"start":"0:00:08.00","end":"0:00:09.00","name":"Yuka Akiyoshi","text":"From the left."},{"start":"0:00:09.00","end":"0:00:10.00","name":"Yuka Eura","text":"From the right."}]}
-{"op":"delete","start":"0:00:05.00"}
-{"op":"insert","start":"0:00:12.00","new_end":"0:00:13.50","layer":0,"style":"Default","name":"Crowd","margin_l":0,"margin_r":0,"margin_v":0,"effect":"","text":"Cheer."}
+{"record":"header","show_id":"sample-show","ass_file":"sample.en.ass","ass_sha256":"<hex>","hints_file":"diarization/speaker_hints.json","hints_sha256":"<hex>"}
+{"op":"retime","start":"0:00:01.00","cue_id":"0","old_start":"0:00:01.00","new_start":"0:00:01.20","new_end":"0:00:03.40","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"set_text","start":"0:00:01.00","cue_id":"0","old_start":"0:00:01.00","text":"Hello, everyone.","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"set_speaker","start":"0:00:03.20","cue_id":"1","name":"Kokoha Fujino","guest":false,"off_cast":false,"layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"merge","start":"0:00:01.00","cue_id":"0","old_start":"0:00:01.00","with_start":"0:00:03.20","with_cue_id":"1","new_start":"0:00:01.20","new_end":"0:00:05.00","text":"Hello, everyone.","absorbed_text":"{\\i1}Over here.{\\i0}","absorbed_action":"drop","layer":0,"style":"Default","margin_l":0,"margin_r":0,"margin_v":0,"effect":""}
+{"op":"split","start":"0:00:08.00","cue_id":"3","parts":[{"start":"0:00:08.00","end":"0:00:09.00","cue_id":"3","name":"Yuka Akiyoshi","guest":false,"text":"From the left."},{"start":"0:00:09.00","end":"0:00:10.00","cue_id":"3.1","name":"Yuka Eura","guest":false,"text":"From the right."}]}
+{"op":"note","start":"0:00:01.00","cue_id":"0","comment":"check audio: overlap"}
+{"op":"delete","start":"0:00:05.00","cue_id":"2"}
+{"op":"insert","start":"0:00:12.00","cue_id":"insert:0:00:12.00","new_end":"0:00:14.00","layer":0,"style":"Default","name":"MC","guest":true,"margin_l":0,"margin_r":0,"margin_v":0,"effect":"","text":"Cheer."}
 ```
 
 Fold rules for the cue list:
 
-1. Start from Dialogue cues in file order. Identity is the verbatim Start.
+1. Start from Dialogue cues in file order. Identity is the verbatim Start. `cue_id` is the dialogue index.
 2. `retime` changes displayed start and end. Identity stays.
-3. `set_text` and `set_speaker` change Text and Name.
-4. `delete` removes the cue. A later op for that identity is an error on the status line.
-5. `merge` updates the survivor and removes the cue whose identity is `with_start`. One merge line is the whole operation; the writer does not also append `delete`.
-6. `split` removes the parent row. Part 0 inherits identity `start`. Each later part is a new cue.
-7. `insert` appends a cue with identity `start`.
+3. `set_text` and `set_speaker` change Text and Name. A `name` that starts with `Guest:` is stored as the bare name with the guest flag set.
+4. `note` appends `comment` for the detail pane. It does not change Text, times, or Name.
+5. `delete` removes the cue. A later op for that identity is an error on the status line.
+6. `merge` sets the survivor to `text` (not `text` plus `absorbed_text`) and removes the cue named by `with_cue_id` or `with_start`. One merge line is the whole operation; the writer does not also append `delete`.
+7. `split` removes the parent row. Part 0 inherits identity `start` and the parent `cue_id`. Each later part is a new cue.
+8. `insert` appends a cue with identity `start`.
 
-Displayed list order is displayed start, then original file order.
+Displayed list order is displayed start, then original file order. An op whose cue is gone is a warning on the status line (`No cue with cue_id …` or `No cue with start …`). That is the orphan case. It is separate from an ASS hash mismatch, which refuses the whole file.
 
 ## Diarizer hints
 
@@ -210,54 +242,47 @@ Join key: canonical Start. The first hint wins when two hints share a start, and
 
 The only speaker export Diarizer should join is `<show>/review/speaker_decisions.jsonl`. The writer creates `review/` on the first speaker action and rewrites that file as:
 
-1. A header line, then
+1. The same header as the subtitle file, then
 2. Exactly one decision per cue, the latest one, in cue order when the cue list is known.
 
-`review/speaker_decisions.history.jsonl` is the append-only raw log of every speaker action, including confirms that a later fix replaced. It is not the join file. The first time the writer sees an old header-less `speaker_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file. The reader still accepts a header-less file and a JSON array, and the latest line for a `cue_start` wins. `cue_start` is the cue identity (verbatim original Start).
+`review/speaker_decisions.history.jsonl` is the append-only raw log of every speaker action, including confirms that a later fix replaced. It is not the join file. The first time the writer sees an old header-less `speaker_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file. The reader still accepts a header-less file and a JSON array, and the latest line for a `cue_start` wins. `cue_start` is the cue identity (verbatim original Start). `cue_id` is the same dialogue index as on the subtitle op.
 
-The header is the first line. It has no `action`:
-
-```json
-{"record":"header","show_id":"250510","hints_file":"diarization/speaker_hints.json","hints_sha256":"<hex>"}
-```
-
-`show_id` is `show.json` `id`, or null. `hints_file` is the pack-relative hints file actually loaded (JSON when it parses, otherwise the TSV), or null when the pack has no hints. `hints_sha256` is the SHA-256 of that file's bytes, lowercase hex, or null. A decisions file from another show fails this check before any cue join.
-
-`review_decisions.jsonl` is the subtitle patch only. It uses `op`, never `action`. Confirm and fix also append `set_speaker` there so the cue list and Subtitleist can change Name. That mirror is not a second speaker format: it has no `solo_clean`, `hint_was`, `confidence_was`, or `text_mismatch`. Do not join it to hints.
+`review_decisions.jsonl` is the subtitle patch only. It uses `op`, never `action`. Confirm and fix also write `set_speaker` there so the cue list and Subtitleist can change Name. That mirror is not a second speaker format: it has no `solo_clean`, `hint_was`, `confidence_was`, or `text_mismatch`. Do not join it to hints. Apply the collapsed subtitle file, not the history file.
 
 | `action` | Fields | Meaning |
 | --- | --- | --- |
-| `confirm` | `cue_start`, `cue_end`, `speaker`, `solo_clean`, `text_mismatch`, `hint_was`, `confidence_was` | Reviewer agrees with the hint. `speaker` is the hint resolved to a full name. `hint_was` stays the hint string. Hint accuracy is `action == confirm`, not string equality |
-| `fix` | `cue_start`, `cue_end`, `speaker`, `solo_clean`, `text_mismatch`, `hint_was`, `confidence_was` | Choose a different speaker |
-| `unsure` | `cue_start`, `cue_end`, `solo_clean`, `text_mismatch`, `hint_was`, `confidence_was` | Reviewer does not assign a speaker. No `speaker` or `parts`. `solo_clean` is false |
-| `split` | `cue_start`, `cue_end`, `solo_clean`, `text_mismatch`, `parts`, `hint_was`, `confidence_was` | More than one speaker. The decision's own `solo_clean` is false. Each part has `start`, `end`, `speaker`, `solo_clean` |
+| `confirm` | `cue_start`, `cue_id`, `cue_end`, `speaker`, `guest`, `off_cast`, `solo_clean`, `text_mismatch`, `hint_was`, `confidence_was` | Reviewer agrees with the hint. `speaker` is the hint resolved to a full name. `hint_was` stays the hint string. Hint accuracy is `action == confirm`, not string equality |
+| `fix` | `cue_start`, `cue_id`, `cue_end`, `speaker`, `guest`, `off_cast`, `solo_clean`, `text_mismatch`, `hint_was`, `confidence_was` | Choose a different speaker. `speaker` is the bare name. `guest` is true only from the Guest box. `off_cast` is true when the name is not a member and not a guest |
+| `unsure` | `cue_start`, `cue_id`, `cue_end`, `solo_clean`, `text_mismatch`, `hint_was`, `confidence_was` | Reviewer does not assign a speaker. No `speaker` or `parts`. `solo_clean` is false |
+| `split` | `cue_start`, `cue_id`, `cue_end`, `solo_clean`, `text_mismatch`, `parts`, `hint_was`, `confidence_was` | More than one speaker. The decision's own `solo_clean` is false. Each part has `start`, `end`, `cue_id`, `speaker`, `guest`, `solo_clean` |
 
-`speaker` is the canonical English full name (`members[].name`). A unique `nickname`, or a unique given name, resolves to that full name. Kokoha does not: two members share it, so the string is left as written and the picker keeps both full names. `speaker_display` is the nickname when it differs from `speaker`, and is omitted otherwise. Older lines used `name`; the reader accepts `name` as an alias when `speaker` is absent, on the decision and on each part. New lines write `speaker` only. `cue_end`, `hint_was`, and `confidence_was` are always present. `hint_was` and `confidence_was` are the hint shown at decision time, JSON null when the cue had no hint. They are copied onto the decision so a later retime does not require joining hints again. `solo_clean` and `text_mismatch` are always present booleans. `at` is optional. Other null properties are omitted. `solo_clean` is false for `All`, `Multiple`, and `Crowd`.
+`speaker` is the canonical English full name (`members[].name`), or the bare guest name. A unique `nickname`, or a unique given name, resolves to that full name. Kokoha does not: two members share it, so the string is left as written and the picker keeps both full names. `speaker_display` is the nickname when it differs from `speaker`, and is omitted otherwise. Older lines used `name`; the reader accepts `name` as an alias when `speaker` is absent, on the decision and on each part. New lines write `speaker` only. A stored `Guest:` prefix is read as the bare name with `guest` true; new lines do not write that prefix. `guest` and `off_cast` are always present on a decision that has a speaker. `cue_end`, `hint_was`, and `confidence_was` are always present. `hint_was` and `confidence_was` are the hint shown at decision time, JSON null when the cue had no hint. They are copied onto the decision so a later retime does not require joining hints again. `solo_clean` and `text_mismatch` are always present booleans. `note` is the latest comment, the same string as the subtitle `note` op written with it, and is omitted when there is none. `at` is optional. Other null properties are omitted. `solo_clean` is false for `All`, `Multiple`, and `Crowd`.
 
-`S` on a cue that already has a decision rewrites that cue's line with the new `solo_clean`. It does not invent a confirm. `S` before the first decision stays on the checkbox and is stored by the next confirm, fix, or split. `M` sets `text_mismatch`. On a cue with no decision yet, `M` writes `confirm` when the current speaker resolves to the hint, otherwise `fix` with the current speaker.
+`S` on a cue that already has a decision rewrites that cue's line with the new `solo_clean`. It does not invent a confirm. `S` before the first decision stays on the checkbox and is stored by the next confirm, fix, or split. `M` sets `text_mismatch` and writes one subtitle `note` with the same comment (the note box, or `text mismatch` when the box is empty). Turning `M` off clears the boolean and keeps the comment. It does not write another subtitle note. On a cue with no decision yet, `M` writes `confirm` when the current speaker resolves to the hint, otherwise `fix` with the current speaker, and the same subtitle note. **Add note** writes only the subtitle `note`, and copies the comment onto an existing speaker decision without creating one and without setting `text_mismatch`. A later confirm, fix, split, or unsure keeps that latest comment on the new decision line.
 
-Split at playhead on a speech cue writes this `split` decision and the subtitle `split`. Part 1 is the picked speaker, or the cue Name. Part 2 is the part-2 picker, or part 1 when that picker is empty. An existing `text_mismatch` is kept on that split line. A note still splits in the subtitle patch only.
+Split at playhead on a speech cue writes this `split` decision and the subtitle `split`. Part 1 is the picked speaker, or the cue Name. Part 2 is the part-2 picker, or part 1 when that picker is empty. An existing `text_mismatch` and `note` are kept on that split line. A Style `Note` cue still splits in the subtitle patch only. This is the one split: speaker `parts[]` and subtitle `parts[]` describe the same cut.
 
 ```jsonl
-{"record":"header","show_id":"sample-show","hints_file":"diarization/speaker_hints.json","hints_sha256":"abc"}
-{"action":"confirm","cue_start":"0:00:08.00","cue_end":"0:00:10.00","speaker":"Hiiro Yamano","speaker_display":"Hiiro","solo_clean":true,"text_mismatch":false,"hint_was":"Hiiro","confidence_was":"high"}
-{"action":"fix","cue_start":"0:00:01.00","cue_end":"0:00:03.20","speaker":"Kokoha Fujino","solo_clean":false,"text_mismatch":true,"hint_was":"Kokoha Fujino","confidence_was":"medium"}
-{"action":"unsure","cue_start":"0:00:10.00","cue_end":"0:00:12.00","solo_clean":false,"text_mismatch":false,"hint_was":"Yuka Eura","confidence_was":"unsure"}
-{"action":"split","cue_start":"0:00:03.20","cue_end":"0:00:05.00","solo_clean":false,"text_mismatch":false,"hint_was":"Kokoha Fujino","confidence_was":"medium","parts":[{"start":"0:00:03.20","end":"0:00:04.10","speaker":"Kokoha Eguchi","solo_clean":true},{"start":"0:00:04.10","end":"0:00:05.00","speaker":"Multiple","solo_clean":false}]}
+{"record":"header","show_id":"sample-show","ass_file":"sample.en.ass","ass_sha256":"<hex>","hints_file":"diarization/speaker_hints.json","hints_sha256":"abc"}
+{"action":"confirm","cue_start":"0:00:08.00","cue_id":"3","cue_end":"0:00:10.00","speaker":"Hiiro Yamano","speaker_display":"Hiiro","guest":false,"off_cast":false,"solo_clean":true,"text_mismatch":false,"hint_was":"Hiiro","confidence_was":"high"}
+{"action":"fix","cue_start":"0:00:01.00","cue_id":"0","cue_end":"0:00:03.20","speaker":"MC","guest":true,"off_cast":false,"solo_clean":true,"text_mismatch":true,"note":"check audio: overlap","hint_was":"Kokoha Fujino","confidence_was":"medium"}
+{"action":"unsure","cue_start":"0:00:10.00","cue_id":"4","cue_end":"0:00:12.00","guest":false,"off_cast":false,"solo_clean":false,"text_mismatch":false,"hint_was":"Yuka Eura","confidence_was":"unsure"}
+{"action":"split","cue_start":"0:00:03.20","cue_id":"1","cue_end":"0:00:05.00","guest":false,"off_cast":false,"solo_clean":false,"text_mismatch":false,"hint_was":"Kokoha Fujino","confidence_was":"medium","parts":[{"start":"0:00:03.20","end":"0:00:04.10","cue_id":"1","speaker":"Kokoha Eguchi","guest":false,"solo_clean":true},{"start":"0:00:04.10","end":"0:00:05.00","cue_id":"1.1","speaker":"Multiple","guest":false,"solo_clean":false}]}
 ```
 
 Speaker actions that change the ASS Name also append a subtitle patch, so Subtitleist can update Name without reading the speaker log. The speaker export remains the canonical record of who was chosen.
 
 | Speaker action | Subtitle patch |
 | --- | --- |
-| `confirm` | `set_speaker` with the canonical full `name` |
-| `fix` | `set_speaker` with the canonical full `name` |
+| `confirm` | `set_speaker` with the bare `name`, `guest`, and `off_cast` |
+| `fix` | `set_speaker` with the bare `name`, `guest`, and `off_cast` |
 | `unsure` | none |
-| `split` | `split` with the same part times and canonical names. Speaker parts have no Text. The subtitle parts take their text from the editor; part 0 keeps the original Text until the reviewer retypes it |
+| `split` | `split` with the same part times, `cue_id`s, and canonical names. Speaker parts have no Text. The subtitle parts take their text from the editor; part 0 keeps the original Text until the reviewer retypes it |
 | `solo_clean` | none. Not an ASS field |
-| `text_mismatch` | none. Not an ASS field |
+| `text_mismatch` | a subtitle `note` with the same comment when the flag turns on. The boolean itself is not an ASS field |
+| note box | a subtitle `note`. The comment is also stored on an existing speaker decision |
 
-Retime, set text, merge, delete, and insert write the subtitle patch only. The subtitle patch stays append-only, in file order, and is not collapsed.
+Retime, set text, merge, delete, and insert write the subtitle patch only. The canonical subtitle file is the collapsed list. The history file keeps every op after drag-coalesce.
 
 ## Names that stay distinct
 
@@ -284,7 +309,9 @@ Speed changes the playback rate only. It does not scale stored timestamps.
 | Video missing | Cue list still loads. Transport stays closed |
 | Hints missing | Hint column empty |
 | `show.json` missing | Picker fallback listed above |
-| Patch or decision append fails | Status shows the error. The ASS is not opened for write |
+| Patch or decision write fails | Status shows the error. The ASS is not opened for write |
+| `ass_sha256` does not match the opened ASS | That file is not applied and is not appended. The status line names the file and both hashes |
+| Op names a missing `cue_id`, or a `start` shared by two cues and no `cue_id` | Status error. The op is not applied to a different cue |
 | `delete` then a later op on that identity | Status error. No second line is appended |
 
 ## HKT Loremaster
@@ -296,7 +323,7 @@ Out of the app for v1. A later read-only hint may look up `assets/hkt48/glossary
 | Project | Holds |
 | --- | --- |
 | `HktReview.Domain` | Cues, patch ops, the in-memory fold, edit builders, hint join, picker names |
-| `HktReview.IO` | ASS reader, JSONL logs, hint loader, session store. The subtitle patch is append-only. The speaker export is rewritten to one line per cue |
+| `HktReview.IO` | ASS reader, JSONL logs, hint loader, session store. Each canonical export is a header plus the collapsed records. Each history file is the raw log |
 | `HktReview.App` | Avalonia window, LibVLC clock, cue list, editor |
 
 `dotnet test` covers the fold, both logs, and a view-model pass that appends edits. The ASS bytes stay unchanged.

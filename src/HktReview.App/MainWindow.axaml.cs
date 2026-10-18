@@ -311,28 +311,37 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
             case Key.Q:
-                NudgeKey(_viewModel.NudgeStartBackCoarseCommand, _viewModel.NudgeStartBackFineCommand, e);
+                PreviewNudge(start: true, -0.10, -0.01, e);
                 break;
             case Key.W:
-                NudgeKey(_viewModel.NudgeStartForwardCoarseCommand, _viewModel.NudgeStartForwardFineCommand, e);
+                PreviewNudge(start: true, 0.10, 0.01, e);
                 break;
             case Key.E:
-                NudgeKey(_viewModel.NudgeEndBackCoarseCommand, _viewModel.NudgeEndBackFineCommand, e);
+                PreviewNudge(start: false, -0.10, -0.01, e);
                 break;
             case Key.R:
-                NudgeKey(_viewModel.NudgeEndForwardCoarseCommand, _viewModel.NudgeEndForwardFineCommand, e);
+                PreviewNudge(start: false, 0.10, 0.01, e);
                 break;
         }
     }
 
-    private static void NudgeKey(RelayCommand coarse, RelayCommand fine, KeyEventArgs e)
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (e.Key is Key.Q or Key.W or Key.E or Key.R)
+        {
+            _viewModel.CommitRetimeGesture();
+        }
+    }
+
+    private void PreviewNudge(bool start, double coarse, double fine, KeyEventArgs e)
     {
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {
             return;
         }
 
-        (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? fine : coarse).Execute(null);
+        _viewModel.PreviewNudgeEdge(start, e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? fine : coarse);
         e.Handled = true;
     }
 

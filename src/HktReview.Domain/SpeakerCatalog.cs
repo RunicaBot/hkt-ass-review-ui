@@ -53,6 +53,19 @@ public static class SpeakerCatalog
             {
                 Add(member.Name);
             }
+
+            foreach (var name in cueNames)
+            {
+                if (name.StartsWith("Guest:", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!InCast(manifest, name))
+                {
+                    Add(name);
+                }
+            }
         }
         else
         {
@@ -108,7 +121,11 @@ public static class SpeakerCatalog
         return warnings.Count == 0 ? null : string.Join("; ", warnings) + ".";
     }
 
-    public static string? GuestName(string? typed)
+    /// <summary>
+    /// The Guest box is the escape hatch. The stored name has no <c>Guest:</c> prefix.
+    /// A value that already starts with <c>Guest:</c> is stripped.
+    /// </summary>
+    public static (string Name, bool Guest)? ParseGuest(string? typed)
     {
         if (string.IsNullOrWhiteSpace(typed))
         {
@@ -116,6 +133,27 @@ public static class SpeakerCatalog
         }
 
         var value = typed.Trim();
-        return value.StartsWith("Guest:", StringComparison.Ordinal) ? value : "Guest:" + value;
+        if (value.StartsWith("Guest:", StringComparison.Ordinal))
+        {
+            value = value["Guest:".Length..].Trim();
+        }
+
+        return string.IsNullOrEmpty(value) ? null : (value, true);
+    }
+
+    public static bool InCast(ShowManifest? manifest, string? name)
+    {
+        if (manifest is null || string.IsNullOrWhiteSpace(name))
+        {
+            return true;
+        }
+
+        var trimmed = name.Trim();
+        if (trimmed is "All" or "Multiple" or "Crowd" or "Unknown" or "Member" or "Note")
+        {
+            return true;
+        }
+
+        return manifest.Members.Any(member => member.Name == trimmed);
     }
 }

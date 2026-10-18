@@ -10,6 +10,9 @@ public static class ShowPaths
 
     public const string SubtitlePatch = "review_decisions.jsonl";
 
+    /// <summary>Append-only raw subtitle ops. Not the file Subtitleist should apply.</summary>
+    public const string SubtitleHistory = "review_decisions.history.jsonl";
+
     public const string HintDirectory = "diarization";
 
     public const string HintTsv = "diarization/speaker_hints.tsv";

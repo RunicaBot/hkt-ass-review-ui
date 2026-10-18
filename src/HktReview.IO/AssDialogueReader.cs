@@ -54,7 +54,8 @@ public sealed class AssDialogueReader : IAssDialogueReader
                 marginV,
                 parts[8].Trim(),
                 parts[9],
-                style == "Note" ? CueKind.Note : CueKind.Speech));
+                style == "Note" ? CueKind.Note : CueKind.Speech,
+                cues.Count.ToString()));
         }
 
         return cues;

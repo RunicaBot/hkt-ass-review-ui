@@ -3,7 +3,7 @@ namespace HktReview.Domain;
 /// <summary>
 /// Canonical speaker string for the export, plus the nickname shown in the picker.
 /// </summary>
-public readonly record struct SpeakerLabel(string Speaker, string? Display);
+public readonly record struct SpeakerLabel(string Speaker, string? Display, bool Guest = false);
 
 /// <summary>
 /// Resolves a hint, nickname, or given name to <c>members[].name</c>.
@@ -19,6 +19,19 @@ public static class SpeakerNames
         }
 
         var trimmed = raw.Trim();
+        var guest = false;
+        if (trimmed.StartsWith("Guest:", StringComparison.Ordinal))
+        {
+            guest = true;
+            trimmed = trimmed["Guest:".Length..].Trim();
+        }
+
+        var label = ResolveBare(manifest, trimmed);
+        return guest ? label with { Guest = true } : label;
+    }
+
+    private static SpeakerLabel ResolveBare(ShowManifest? manifest, string trimmed)
+    {
         if (manifest is null || IsFixed(trimmed))
         {
             return new SpeakerLabel(trimmed, null);

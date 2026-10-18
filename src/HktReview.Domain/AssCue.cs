@@ -26,7 +26,8 @@ public sealed record AssCue(
     int MarginV,
     string Effect,
     string Text,
-    CueKind Kind);
+    CueKind Kind,
+    string CueId = "");
 
 public enum CueKind
 {

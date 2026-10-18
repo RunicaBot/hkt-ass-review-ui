@@ -69,7 +69,7 @@ public sealed class CueRow : Observable
 
     public string End => Cue.DisplayEnd;
 
-    public string NameText => Cue.NameMissing ? "(no name)" : Cue.Name;
+    public string NameText => Cue.NameMissing ? "(no name)" : Cue.Guest ? Cue.Name + " (guest)" : Cue.Name;
 
     public string ReviewMark
     {

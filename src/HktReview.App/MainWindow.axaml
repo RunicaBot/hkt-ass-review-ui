@@ -118,6 +118,8 @@
         <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="0,0,6,6" />
         <Button Content="Insert" Command="{Binding InsertCommand}" Margin="0,0,6,6" />
         <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
+        <TextBox Text="{Binding NoteText}" Watermark="check audio: …" Width="200" Margin="0,0,6,6" />
+        <Button Content="Add note" Command="{Binding AddNoteCommand}" Margin="0,0,6,6" />
       </WrapPanel>
       <WrapPanel IsVisible="{Binding IsSpeechSelected}">
         <app:SpeakerPicker x:Name="SpeakerMenu" ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding SelectedSpeaker}" Watermark="Speaker" Margin="0,0,6,6" />

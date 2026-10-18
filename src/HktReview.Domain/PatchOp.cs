@@ -15,6 +15,10 @@ public sealed record PatchOp
     [JsonPropertyName("start")]
     public required string Start { get; init; }
 
+    /// <summary>Original dialogue index, or <c>insert:…</c> / <c>parent.1</c> for cues the ASS did not have.</summary>
+    [JsonPropertyName("cue_id")]
+    public string? CueId { get; init; }
+
     [JsonPropertyName("old_start")]
     public string? OldStart { get; init; }
 
@@ -27,11 +31,31 @@ public sealed record PatchOp
     [JsonPropertyName("with_start")]
     public string? WithStart { get; init; }
 
+    [JsonPropertyName("with_cue_id")]
+    public string? WithCueId { get; init; }
+
+    /// <summary>On a merge, the survivor text only. The absorbed line is <see cref="AbsorbedText"/>.</summary>
     [JsonPropertyName("text")]
     public string? Text { get; init; }
 
+    [JsonPropertyName("absorbed_text")]
+    public string? AbsorbedText { get; init; }
+
+    /// <summary><c>drop</c> on a merge: the absorbed cue is removed and its text is not written into the ASS.</summary>
+    [JsonPropertyName("absorbed_action")]
+    public string? AbsorbedAction { get; init; }
+
+    [JsonPropertyName("comment")]
+    public string? Comment { get; init; }
+
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+
+    [JsonPropertyName("guest")]
+    public bool? Guest { get; init; }
+
+    [JsonPropertyName("off_cast")]
+    public bool? OffCast { get; init; }
 
     [JsonPropertyName("style")]
     public string? Style { get; init; }
@@ -81,6 +105,9 @@ public enum PatchOpKind
 
     [JsonStringEnumMemberName("insert")]
     Insert,
+
+    [JsonStringEnumMemberName("note")]
+    Note,
 }
 
 /// <summary>
@@ -94,8 +121,14 @@ public sealed record PatchPart
     [JsonPropertyName("end")]
     public required string End { get; init; }
 
+    [JsonPropertyName("cue_id")]
+    public string? CueId { get; init; }
+
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+
+    [JsonPropertyName("guest")]
+    public bool? Guest { get; init; }
 
     [JsonPropertyName("text")]
     public string? Text { get; init; }
