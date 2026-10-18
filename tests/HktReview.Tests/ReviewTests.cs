@@ -209,6 +209,30 @@ public class ReviewTests
     }
 
     [Fact]
+    public void SpeakerGridKeepsOrderAndMovesByColumn()
+    {
+        var names = new[]
+        {
+            "Kokoha Eguchi", "Kokoha Fujino", "Yuka Akiyoshi", "Yuka Eura",
+            "All", "Multiple", "Crowd", "Unknown",
+        };
+        Assert.Equal(names, SpeakerGridLayout.Matching(names, null));
+        Assert.Equal(["Yuka Akiyoshi", "Yuka Eura"], SpeakerGridLayout.Matching(names, "yuka"));
+        Assert.Equal(["All"], SpeakerGridLayout.Matching(names, "all"));
+
+        Assert.Equal(5, SpeakerGridLayout.ColumnCount(1240, 40));
+        Assert.Equal(3, SpeakerGridLayout.ColumnCount(700, 40));
+        Assert.Equal(2, SpeakerGridLayout.ColumnCount(1240, 2));
+
+        const int columns = 4;
+        Assert.Equal(4, SpeakerGridLayout.Move(0, names.Length, columns, SpeakerGridMove.Down));
+        Assert.Equal(1, SpeakerGridLayout.Move(0, names.Length, columns, SpeakerGridMove.Right));
+        Assert.Equal(0, SpeakerGridLayout.Move(0, names.Length, columns, SpeakerGridMove.Up));
+        Assert.Equal(4, SpeakerGridLayout.Move(5, names.Length, columns, SpeakerGridMove.Left));
+        Assert.Equal(names.Length - 1, SpeakerGridLayout.Move(names.Length - 1, names.Length, columns, SpeakerGridMove.Right));
+    }
+
+    [Fact]
     public void LoadsHintsFromJsonAndFallsBackToTsv()
     {
         var directory = CopySample();

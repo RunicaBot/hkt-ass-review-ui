@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -244,7 +245,7 @@ public partial class MainWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || e.Source is TextBox or ComboBox)
+        if (e.Handled || e.Source is TextBox or ComboBox || InsideSpeakerPicker(e.Source))
         {
             return;
         }
@@ -264,6 +265,19 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
         }
+    }
+
+    private static bool InsideSpeakerPicker(object? source)
+    {
+        for (var visual = source as Visual; visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is SpeakerPicker)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected override void OnClosed(EventArgs e)

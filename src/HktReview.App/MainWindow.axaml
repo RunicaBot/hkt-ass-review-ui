@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:HktReview.App"
         xmlns:vlc="using:LibVLCSharp.Avalonia"
         x:Class="HktReview.App.MainWindow"
         Title="{Binding ShowTitle}"
@@ -101,13 +102,13 @@
         <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
       </WrapPanel>
       <WrapPanel IsVisible="{Binding IsSpeechSelected}">
-        <ComboBox ItemsSource="{Binding Speakers}" SelectedItem="{Binding SelectedSpeaker}" MinWidth="200" Margin="0,0,6,6" PlaceholderText="Speaker" />
+        <app:SpeakerPicker ItemsSource="{Binding Speakers}" SelectedItem="{Binding SelectedSpeaker}" Watermark="Speaker" Margin="0,0,6,6" />
         <TextBox Text="{Binding GuestText}" Watermark="Guest name" Width="140" Margin="0,0,6,6" />
         <CheckBox Content="solo clean (S)" IsChecked="{Binding SoloClean}" IsEnabled="{Binding SoloEnabled}" Margin="0,0,10,6" VerticalAlignment="Center" />
         <Button Content="Confirm hint (C)" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
         <Button Content="Fix speaker" Command="{Binding FixCommand}" Margin="0,0,6,6" />
         <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,12,6" />
-        <ComboBox ItemsSource="{Binding Speakers}" SelectedItem="{Binding Part2Speaker}" MinWidth="180" Margin="0,0,6,6" PlaceholderText="Split part 2" />
+        <app:SpeakerPicker ItemsSource="{Binding Speakers}" SelectedItem="{Binding Part2Speaker}" Watermark="Split part 2" MinWidth="180" Margin="0,0,6,6" />
         <TextBox Text="{Binding Part2Text}" Watermark="Part 2 text" Width="160" Margin="0,0,6,6" />
         <CheckBox Content="part 2 solo" IsChecked="{Binding Part2Solo}" Margin="0,0,10,6" VerticalAlignment="Center" />
         <Button Content="Split speakers" Command="{Binding SplitSpeakersCommand}" Margin="0,0,6,6" />
