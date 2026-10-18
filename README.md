@@ -1,6 +1,6 @@
 # hkt-ass-review-ui
 
-Local review UI for one HKT48 show. Open a feedback pack and a LOD video, play on the same clock as the English ASS, and edit cues. The ASS file stays unchanged. Edits append to `review_decisions.jsonl`. Speaker decisions append to `review/speaker_decisions.jsonl`.
+Local review UI for one HKT48 show. Open a feedback pack and a LOD video, play on the same clock as the English ASS, and edit cues. The ASS file stays unchanged. Subtitle edits append to `review_decisions.jsonl`. The speaker export is `review/speaker_decisions.jsonl`: a header, then one final decision per cue.
 
 The contract is [SPEC.md](SPEC.md).
 
@@ -40,11 +40,12 @@ dotnet run --project src/HktReview.App -- path/to/show path/to/video.mp4
 - **Open video** chooses the local LOD file. The transport clock is that file. There is no separate offset.
 - The cue list shows Start, End, Name, raw Text, hint, and confidence on every row. Click a row to seek, including the row that is already selected. Click a speech cue's Name cell to open the speaker grid.
 - Speed steps are 0.5×, 0.75×, 1×, 1.25×, 1.5×, and 2×.
-- **Set text**, **Set in**, **Set out**, nudge the whole cue ±0.10 s / ±0.01 s, and nudge only the start (`Q`/`W`) or only the end (`E`/`R`) by the same steps (Shift is 0.01 s), **Split at playhead**, **Merge next**, **Delete**, **Insert**, and **Insert note** append to `<show>/review_decisions.jsonl`. A boundary nudge that would collapse the cue is refused.
-- **Confirm hint** (`C`), **Fix speaker**, **Unsure**, and **Split speakers** append to `<show>/review/speaker_decisions.jsonl`. Confirm agrees with the hint and is how hint accuracy is measured. Confirm, fix, and split also append the matching subtitle op. `solo clean` (`S`) is only on the speaker log. It defaults on for a single named speaker and off for `All`, `Multiple`, and `Crowd`, which are never enrollment seeds.
-- The picker opens as a grid: `show.json` members, then All, Multiple, Crowd, and Unknown, plus a Guest box. Search filters that order. Arrow keys move, Enter picks, and Esc closes. Kokoha Eguchi and Kokoha Fujino stay separate, as do Yuka Akiyoshi and Yuka Eura. An untouched `Member` line is amber until a speaker decision exists.
+- **Set text**, **Set in**, **Set out**, nudge the whole cue ±0.10 s / ±0.01 s, and nudge only the start (`Q`/`W`) or only the end (`E`/`R`) by the same steps (Shift is 0.01 s), **Merge next**, **Delete**, **Insert**, and **Insert note** append to `<show>/review_decisions.jsonl`. A boundary nudge that would collapse the cue is refused.
+- **Split at playhead** on a speech cue writes `parts[]` with a speaker on each part into `review/speaker_decisions.jsonl`, and the matching subtitle split. Part 2 defaults to part 1 until the part-2 picker is set. A note splits in the subtitle patch only.
+- **Confirm hint** (`C`), **Fix speaker**, **Unsure**, **Text mismatch** (`M`), and **Split speakers** write `review/speaker_decisions.jsonl`. That file is the speaker export: a header (`show_id`, hints file, SHA-256), then the latest decision for each cue. Earlier edits stay in `review/speaker_decisions.history.jsonl`. Confirm agrees with the hint (`action` is `confirm`, `hint_was` is the hint string) and is how hint accuracy is measured. Confirm, fix, and split also append the matching subtitle op. `solo clean` (`S`) is only on the speaker log and is written on every decision, including `false`. It defaults on for a single named speaker and off for `All`, `Multiple`, and `Crowd`, which are never enrollment seeds. `S` rewrites the saved bool when the cue already has a decision. The row mark shows `S` for a saved seed and `≠` for a text mismatch.
+- The picker opens as a grid: `show.json` members, then All, Multiple, Crowd, and Unknown, plus a Guest box. A unique nickname is the button label; the stored value is the full `members[].name`. Search filters that order. Arrow keys move, Enter picks, and Esc closes. Kokoha Eguchi and Kokoha Fujino stay separate, as do Yuka Akiyoshi and Yuka Eura. An untouched `Member` line is amber until a speaker decision exists.
 - **Unsure hints** shows only cues whose hint confidence is `unsure`. **Spot-check** shows the same seeded sample of 15 `high` lines for a show. In those queues, confirm, fix, and unsure move to the next line.
-- Speaker lines write `speaker`, `cue_end`, `hint_was`, and `confidence_was`. Older lines that say `name` still read.
+- Speaker lines write `speaker` (canonical full name), optional `speaker_display`, `cue_end`, `hint_was`, `confidence_was`, `solo_clean`, and `text_mismatch`. Older lines that say `name` still read. `review_decisions.jsonl` is not a second speaker export.
 
 The ASS path is marked read-only. Nothing in the app opens it for writing.
 

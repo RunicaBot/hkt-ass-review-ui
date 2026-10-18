@@ -52,6 +52,39 @@ public sealed class SpeakerHintSource : ISpeakerHintSource
         return ReadTsv(tsvPath);
     }
 
+    public string? LoadedRelativePath(string showDirectory)
+    {
+        var directory = Path.Combine(showDirectory, ShowPaths.HintDirectory);
+        if (!Directory.Exists(directory))
+        {
+            return null;
+        }
+
+        var jsonPath = Path.Combine(showDirectory, ShowPaths.HintJson);
+        var tsvPath = Path.Combine(showDirectory, ShowPaths.HintTsv);
+        var jsonExists = File.Exists(jsonPath);
+        var tsvExists = File.Exists(tsvPath);
+        if (!jsonExists && !tsvExists)
+        {
+            return null;
+        }
+
+        if (jsonExists)
+        {
+            try
+            {
+                _ = ReadJson(jsonPath);
+                return ShowPaths.HintJson;
+            }
+            catch (Exception) when (tsvExists)
+            {
+                return ShowPaths.HintTsv;
+            }
+        }
+
+        return ShowPaths.HintTsv;
+    }
+
     private static IReadOnlyList<SpeakerHint> ReadJson(string path)
     {
         using var stream = File.OpenRead(path);

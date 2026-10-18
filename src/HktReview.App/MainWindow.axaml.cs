@@ -306,6 +306,10 @@ public partial class MainWindow : Window
                 _viewModel.ToggleSoloClean();
                 e.Handled = true;
                 break;
+            case Key.M:
+                _viewModel.ToggleTextMismatch();
+                e.Handled = true;
+                break;
             case Key.Q:
                 NudgeKey(_viewModel.NudgeStartBackCoarseCommand, _viewModel.NudgeStartBackFineCommand, e);
                 break;

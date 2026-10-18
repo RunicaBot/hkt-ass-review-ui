@@ -28,6 +28,9 @@ public partial class SpeakerPicker : UserControl
     public static readonly StyledProperty<string?> WatermarkProperty =
         AvaloniaProperty.Register<SpeakerPicker, string?>(nameof(Watermark), "Speaker");
 
+    public static readonly StyledProperty<IReadOnlyDictionary<string, string>?> LabelsProperty =
+        AvaloniaProperty.Register<SpeakerPicker, IReadOnlyDictionary<string, string>?>(nameof(Labels));
+
     private readonly List<string> _names = [];
     private readonly List<Button> _buttons = [];
     private readonly List<Control> _coveredSiblings = [];
@@ -54,6 +57,7 @@ public partial class SpeakerPicker : UserControl
         ItemsSourceProperty.Changed.AddClassHandler<SpeakerPicker>((picker, _) => picker.WatchItems());
         SelectedItemProperty.Changed.AddClassHandler<SpeakerPicker>((picker, _) => picker.OnSelectedChanged());
         WatermarkProperty.Changed.AddClassHandler<SpeakerPicker>((picker, _) => picker.UpdateFace());
+        LabelsProperty.Changed.AddClassHandler<SpeakerPicker>((picker, _) => picker.OnLabelsChanged());
     }
 
     public IEnumerable? ItemsSource
@@ -72,6 +76,12 @@ public partial class SpeakerPicker : UserControl
     {
         get => GetValue(WatermarkProperty);
         set => SetValue(WatermarkProperty, value);
+    }
+
+    public IReadOnlyDictionary<string, string>? Labels
+    {
+        get => GetValue(LabelsProperty);
+        set => SetValue(LabelsProperty, value);
     }
 
     public void Show() => Open();
@@ -193,10 +203,24 @@ public partial class SpeakerPicker : UserControl
             return;
         }
 
-        FaceLabel.Text = selected;
+        FaceLabel.Text = Label(selected);
         FaceLabel.Opacity = 1;
         ToolTip.SetTip(FaceButton, selected);
     }
+
+    private void OnLabelsChanged()
+    {
+        UpdateFace();
+        if (PickerPopup.IsOpen)
+        {
+            Rebuild(ReadNames());
+        }
+    }
+
+    private string Label(string name) =>
+        Labels is not null && Labels.TryGetValue(name, out var label) && !string.IsNullOrWhiteSpace(label)
+            ? label
+            : name;
 
     private void OnFilterChanged()
     {
@@ -219,8 +243,20 @@ public partial class SpeakerPicker : UserControl
         _updatingFilter = false;
     }
 
-    private List<string> ReadNames() =>
-        SpeakerGridLayout.Matching(ItemsSource?.OfType<string>() ?? [], FilterBox.Text).ToList();
+    private List<string> ReadNames()
+    {
+        var names = ItemsSource?.OfType<string>().ToList() ?? [];
+        var query = FilterBox.Text;
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return names;
+        }
+
+        var term = query.Trim();
+        return names.Where(name =>
+            name.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || Label(name).Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
 
     private void Rebuild(List<string> names)
     {
@@ -242,7 +278,7 @@ public partial class SpeakerPicker : UserControl
                 Classes = { "speaker" },
                 Content = new TextBlock
                 {
-                    Text = name,
+                    Text = Label(name),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 },
             };

@@ -14,12 +14,16 @@ public sealed class CueRow : Observable
 
     private bool _isActive;
     private bool _reviewed;
+    private bool _soloClean;
+    private bool _textMismatch;
 
-    public CueRow(EffectiveCue cue, SpeakerHint? hint, bool reviewed = false)
+    public CueRow(EffectiveCue cue, SpeakerHint? hint, bool reviewed = false, bool soloClean = false, bool textMismatch = false)
     {
         Cue = cue;
         Hint = hint;
         _reviewed = reviewed;
+        _soloClean = soloClean;
+        _textMismatch = textMismatch;
     }
 
     public EffectiveCue Cue { get; private set; }
@@ -30,15 +34,18 @@ public sealed class CueRow : Observable
 
     public bool UntouchedMember => !Reviewed && string.Equals(Cue.Name, "Member", StringComparison.Ordinal);
 
-    public void Update(EffectiveCue cue, SpeakerHint? hint, bool reviewed)
+    public void Update(EffectiveCue cue, SpeakerHint? hint, bool reviewed, bool soloClean = false, bool textMismatch = false)
     {
         var cueChanged = Cue != cue;
         var hintChanged = Hint != hint;
         var reviewChanged = _reviewed != reviewed;
+        var marksChanged = _soloClean != soloClean || _textMismatch != textMismatch;
         Cue = cue;
         Hint = hint;
         _reviewed = reviewed;
-        if (cueChanged || reviewChanged)
+        _soloClean = soloClean;
+        _textMismatch = textMismatch;
+        if (cueChanged || reviewChanged || marksChanged)
         {
             Raise(nameof(Start));
             Raise(nameof(End));
@@ -64,7 +71,24 @@ public sealed class CueRow : Observable
 
     public string NameText => Cue.NameMissing ? "(no name)" : Cue.Name;
 
-    public string ReviewMark => Reviewed ? "✓" : UntouchedMember ? "·" : "";
+    public string ReviewMark
+    {
+        get
+        {
+            var mark = Reviewed ? "✓" : UntouchedMember ? "·" : "";
+            if (_soloClean)
+            {
+                mark += "S";
+            }
+
+            if (_textMismatch)
+            {
+                mark += "≠";
+            }
+
+            return mark;
+        }
+    }
 
     public IBrush NameBrush => Cue.NameMissing || UntouchedMember ? MissingName : NormalName;
 

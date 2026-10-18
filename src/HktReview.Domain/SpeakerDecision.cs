@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 namespace HktReview.Domain;
 
 /// <summary>
-/// One append-only line of <c>review/speaker_decisions.jsonl</c>.
-/// The latest line for a <see cref="CueStart"/> wins. See SPEC.md.
+/// One speaker decision. The canonical file keeps the latest line per cue.
+/// See SPEC.md.
 /// </summary>
 public sealed record SpeakerDecision
 {
@@ -14,12 +14,16 @@ public sealed record SpeakerDecision
     [JsonPropertyName("cue_start")]
     public required string CueStart { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("cue_end")]
     public string? CueEnd { get; init; }
 
-    /// <summary>Written on new lines. <see cref="LegacyName"/> is the old key.</summary>
+    /// <summary>Canonical English full name. <see cref="LegacyName"/> is the old key.</summary>
     [JsonPropertyName("speaker")]
     public string? Speaker { get; init; }
+
+    [JsonPropertyName("speaker_display")]
+    public string? SpeakerDisplay { get; init; }
 
     [JsonPropertyName("name")]
     public string? LegacyName { get; init; }
@@ -27,14 +31,21 @@ public sealed record SpeakerDecision
     [JsonIgnore]
     public string? Name => Speaker ?? LegacyName;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("hint_was")]
     public string? HintWas { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("confidence_was")]
     public HintConfidence? ConfidenceWas { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("solo_clean")]
-    public bool? SoloClean { get; init; }
+    public bool SoloClean { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    [JsonPropertyName("text_mismatch")]
+    public bool TextMismatch { get; init; }
 
     [JsonPropertyName("parts")]
     public IReadOnlyList<SpeakerPart>? Parts { get; init; }
@@ -70,12 +81,16 @@ public sealed record SpeakerPart
     [JsonPropertyName("speaker")]
     public string? Speaker { get; init; }
 
+    [JsonPropertyName("speaker_display")]
+    public string? SpeakerDisplay { get; init; }
+
     [JsonPropertyName("name")]
     public string? LegacyName { get; init; }
 
     [JsonIgnore]
     public string Name => Speaker ?? LegacyName ?? "";
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     [JsonPropertyName("solo_clean")]
     public bool SoloClean { get; init; }
 }

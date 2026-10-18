@@ -205,7 +205,12 @@ public static class ReviewEditor
         });
     }
 
-    public static SpeakerEditResult Confirm(EffectiveCue cue, SpeakerHint? hint, bool soloClean)
+    public static SpeakerEditResult Confirm(
+        EffectiveCue cue,
+        SpeakerHint? hint,
+        bool soloClean,
+        ShowManifest? manifest = null,
+        bool textMismatch = false)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -217,10 +222,16 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("This cue has no hint to confirm.");
         }
 
-        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, hint);
+        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, hint, manifest, textMismatch);
     }
 
-    public static SpeakerEditResult Fix(EffectiveCue cue, string? name, bool soloClean, SpeakerHint? hint = null)
+    public static SpeakerEditResult Fix(
+        EffectiveCue cue,
+        string? name,
+        bool soloClean,
+        SpeakerHint? hint = null,
+        ShowManifest? manifest = null,
+        bool textMismatch = false)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -232,7 +243,7 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("Pick a speaker.");
         }
 
-        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, hint);
+        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, hint, manifest, textMismatch);
     }
 
     public static SpeakerEditResult Unsure(EffectiveCue cue, SpeakerHint? hint = null)
@@ -250,6 +261,8 @@ public static class ReviewEditor
                 CueEnd = EndOf(cue),
                 HintWas = hint?.HintName,
                 ConfidenceWas = hint?.Confidence,
+                SoloClean = false,
+                TextMismatch = false,
                 At = Stamp(),
             },
             Patch: null,
@@ -264,7 +277,9 @@ public static class ReviewEditor
         string? secondName,
         bool secondSolo,
         string? secondText,
-        SpeakerHint? hint = null)
+        SpeakerHint? hint = null,
+        ShowManifest? manifest = null,
+        bool textMismatch = false)
     {
         if (cue.Kind == CueKind.Note)
         {
@@ -281,7 +296,9 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail(error!);
         }
 
-        var split = Split(cue, atSeconds, secondName, secondText);
+        var firstLabel = SpeakerNames.Resolve(manifest, firstName);
+        var secondLabel = SpeakerNames.Resolve(manifest, secondName);
+        var split = Split(cue, atSeconds, secondLabel.Speaker, secondText);
         if (!split.Ok)
         {
             return SpeakerEditResult.Fail(split.Error!);
@@ -296,21 +313,25 @@ public static class ReviewEditor
             CueEnd = EndOf(cue),
             HintWas = hint?.HintName,
             ConfidenceWas = hint?.Confidence,
+            SoloClean = false,
+            TextMismatch = textMismatch,
             Parts =
             [
                 new SpeakerPart
                 {
                     Start = first.Start,
                     End = at,
-                    Speaker = firstName.Trim(),
-                    SoloClean = SpeakerCatalog.AllowsSeed(firstName) && firstSolo,
+                    Speaker = firstLabel.Speaker,
+                    SpeakerDisplay = firstLabel.Display,
+                    SoloClean = SpeakerCatalog.AllowsSeed(firstLabel.Speaker) && firstSolo,
                 },
                 new SpeakerPart
                 {
                     Start = second.Start,
                     End = second.End,
-                    Speaker = secondName.Trim(),
-                    SoloClean = SpeakerCatalog.AllowsSeed(secondName) && secondSolo,
+                    Speaker = secondLabel.Speaker,
+                    SpeakerDisplay = secondLabel.Display,
+                    SoloClean = SpeakerCatalog.AllowsSeed(secondLabel.Speaker) && secondSolo,
                 },
             ],
             At = Stamp(),
@@ -320,29 +341,91 @@ public static class ReviewEditor
         {
             Parts =
             [
-                first with { Name = firstName.Trim() },
-                second with { Name = secondName.Trim() },
+                first with { Name = firstLabel.Speaker },
+                second with { Name = secondLabel.Speaker },
             ],
         };
         return new SpeakerEditResult(decision, patch, null);
     }
+
+    /// <summary>
+    /// Rewrites solo_clean on the latest decision. Does not invent a confirm.
+    /// </summary>
+    public static SpeakerEditResult SetSolo(EffectiveCue cue, SpeakerDecision existing, string? subject, bool soloClean)
+    {
+        if (cue.Kind == CueKind.Note)
+        {
+            return SpeakerEditResult.Fail("Notes do not take a speaker.");
+        }
+
+        if (existing.Action == SpeakerAction.Unsure)
+        {
+            return SpeakerEditResult.Fail("Unsure has no speaker to mark as a seed.");
+        }
+
+        if (existing.Action == SpeakerAction.Split)
+        {
+            if (existing.Parts is null || existing.Parts.Count == 0)
+            {
+                return SpeakerEditResult.Fail("This split has no parts.");
+            }
+
+            var parts = existing.Parts.ToList();
+            var index = 0;
+            if (!string.IsNullOrWhiteSpace(subject))
+            {
+                var found = parts.FindIndex(part => part.Name == subject);
+                if (found >= 0)
+                {
+                    index = found;
+                }
+            }
+
+            if (!SpeakerCatalog.AllowsSeed(parts[index].Name))
+            {
+                return SpeakerEditResult.Fail($"{parts[index].Name} is not an enrollment seed.");
+            }
+
+            parts[index] = parts[index] with { SoloClean = soloClean };
+            return new SpeakerEditResult(
+                existing with { Parts = parts, SoloClean = false, At = Stamp() },
+                null,
+                null);
+        }
+
+        var name = existing.Name ?? subject;
+        if (!SpeakerCatalog.AllowsSeed(name))
+        {
+            return SpeakerEditResult.Fail($"{name} is not an enrollment seed.");
+        }
+
+        return new SpeakerEditResult(existing with { SoloClean = soloClean, At = Stamp() }, null, null);
+    }
+
+    public static SpeakerEditResult SetTextMismatch(SpeakerDecision existing, bool mismatch) =>
+        new(existing with { TextMismatch = mismatch, At = Stamp() }, null, null);
 
     private static SpeakerEditResult Speaker(
         EffectiveCue cue,
         SpeakerAction action,
         string name,
         bool soloClean,
-        SpeakerHint? hint)
+        SpeakerHint? hint,
+        ShowManifest? manifest,
+        bool textMismatch)
     {
-        var spoken = SetSpeaker(cue, name);
+        var label = SpeakerNames.Resolve(manifest, name);
+        var spoken = SetSpeaker(cue, label.Speaker);
         return new SpeakerEditResult(
             new SpeakerDecision
             {
                 Action = action,
                 CueStart = cue.Identity,
                 CueEnd = EndOf(cue),
-                Speaker = name,
-                SoloClean = SpeakerCatalog.AllowsSeed(name) && soloClean,
+                Speaker = label.Speaker,
+                SpeakerDisplay = label.Display,
+                SoloClean = SpeakerCatalog.AllowsSeed(label.Speaker) && soloClean,
+                TextMismatch = textMismatch,
                 HintWas = hint?.HintName,
                 ConfidenceWas = hint?.Confidence,
                 At = Stamp(),

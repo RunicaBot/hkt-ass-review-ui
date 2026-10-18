@@ -81,7 +81,7 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTextColumn Header="" Binding="{Binding ReviewMark}" Width="28" />
+        <DataGridTextColumn Header="" Binding="{Binding ReviewMark}" Width="52" />
         <DataGridTextColumn Header="Text" Binding="{Binding Text}" Width="*" />
         <DataGridTextColumn Header="Hint" Binding="{Binding HintName}" Width="160" />
         <DataGridTemplateColumn Header="Confidence" Width="110">
@@ -120,13 +120,14 @@
         <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
       </WrapPanel>
       <WrapPanel IsVisible="{Binding IsSpeechSelected}">
-        <app:SpeakerPicker x:Name="SpeakerMenu" ItemsSource="{Binding Speakers}" SelectedItem="{Binding SelectedSpeaker}" Watermark="Speaker" Margin="0,0,6,6" />
+        <app:SpeakerPicker x:Name="SpeakerMenu" ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding SelectedSpeaker}" Watermark="Speaker" Margin="0,0,6,6" />
         <TextBox Text="{Binding GuestText}" Watermark="Guest name" Width="140" Margin="0,0,6,6" />
         <CheckBox Content="solo clean (S)" IsChecked="{Binding SoloClean}" IsEnabled="{Binding SoloEnabled}" Margin="0,0,10,6" VerticalAlignment="Center" />
         <Button Content="Confirm hint (C)" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
         <Button Content="Fix speaker" Command="{Binding FixCommand}" Margin="0,0,6,6" />
-        <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,12,6" />
-        <app:SpeakerPicker ItemsSource="{Binding Speakers}" SelectedItem="{Binding Part2Speaker}" Watermark="Split part 2" MinWidth="180" Margin="0,0,6,6" />
+        <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,6,6" />
+        <Button Content="Text mismatch (M)" Command="{Binding TextMismatchCommand}" Margin="0,0,12,6" />
+        <app:SpeakerPicker ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding Part2Speaker}" Watermark="Split part 2" MinWidth="180" Margin="0,0,6,6" />
         <TextBox Text="{Binding Part2Text}" Watermark="Part 2 text" Width="160" Margin="0,0,6,6" />
         <CheckBox Content="part 2 solo" IsChecked="{Binding Part2Solo}" Margin="0,0,10,6" VerticalAlignment="Center" />
         <Button Content="Split speakers" Command="{Binding SplitSpeakersCommand}" Margin="0,0,6,6" />

@@ -164,14 +164,27 @@ public class ReviewTests
         var latest = SpeakerDecisions.LatestByCue(decisions.Read(directory));
         Assert.Equal(SpeakerAction.Fix, SpeakerDecisions.ForCue(latest, cues[4].Identity)!.Action);
         Assert.True(SpeakerDecisions.ForCue(latest, cues[4].Identity)!.SoloClean);
-        var written = File.ReadAllLines(Path.Combine(directory, "review", "speaker_decisions.jsonl"));
-        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", written[0]);
-        Assert.Contains("\"cue_end\":\"0:00:03.20\"", written[0]);
-        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", written[0]);
-        Assert.Contains("\"confidence_was\":\"medium\"", written[0]);
-        Assert.DoesNotContain("\"name\":", written[0]);
-        Assert.DoesNotContain("solo_clean", written[1]);
-        Assert.Contains("\"cue_end\":", written[1]);
+        var written = File.ReadAllLines(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+        Assert.StartsWith("{\"record\":\"header\"", written[0]);
+        Assert.Contains("\"show_id\":null", written[0]);
+        Assert.Contains("\"hints_file\":null", written[0]);
+        Assert.Contains("\"hints_sha256\":null", written[0]);
+        var confirmLine = written.Single(line => line.Contains("\"action\":\"confirm\""));
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", confirmLine);
+        Assert.Contains("\"cue_end\":\"0:00:03.20\"", confirmLine);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", confirmLine);
+        Assert.Contains("\"confidence_was\":\"medium\"", confirmLine);
+        Assert.Contains("\"solo_clean\":false", confirmLine);
+        Assert.Contains("\"text_mismatch\":false", confirmLine);
+        Assert.DoesNotContain("\"name\":", confirmLine);
+        var history = File.ReadAllLines(Path.Combine(directory, ShowPaths.SpeakerHistory));
+        var unsureLine = history.Single(line => line.Contains("\"action\":\"unsure\""));
+        Assert.Contains("\"solo_clean\":false", unsureLine);
+        Assert.Contains("\"text_mismatch\":false", unsureLine);
+        Assert.Contains("\"cue_end\":", unsureLine);
+        Assert.Contains("\"hint_was\":null", unsureLine);
+        Assert.Contains("\"confidence_was\":null", unsureLine);
+        Assert.DoesNotContain("unsure", string.Join('\n', written.Skip(1)));
         Assert.Equal(before, File.ReadAllBytes(assPath));
 
         var legacy = JsonSerializer.Deserialize<SpeakerDecision>(
@@ -431,7 +444,10 @@ public class ReviewTests
         Assert.Contains("\"confidence_was\":\"medium\"", line);
         Assert.Contains("\"solo_clean\":true", line);
         Assert.DoesNotContain("\"name\":", line);
-        Assert.True(view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").Reviewed);
+        Assert.Contains("\"show_id\":\"sample-show\"", File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)));
+        var confirmed = view.Rows.Single(row => row.Cue.Identity == "0:00:01.00");
+        Assert.True(confirmed.Reviewed);
+        Assert.Equal("✓S", confirmed.ReviewMark);
 
         view.SelectedSpeaker = "Crowd";
         Assert.False(view.SoloClean);
@@ -665,6 +681,242 @@ public class ReviewTests
         Assert.Equal("--avcodec-hw=any", VlcLaunchOptions.HardwareArgument("any"));
         Assert.Equal("--avcodec-hw=vaapi", VlcLaunchOptions.HardwareArgument("VAAPI"));
         Assert.Equal("--avcodec-hw=nvdec", VlcLaunchOptions.HardwareArgument("nvdec"));
+    }
+
+    [Fact]
+    public void CanonicalSpeakerExportCollapsesAndStampsTheShow()
+    {
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        var cues = CueFold.Apply(new AssDialogueReader().Read(assPath), []).Cues;
+        var hints = new SpeakerHintSource().Load(directory);
+        var hint = HintJoin.ForCue(HintJoin.Index(hints, cues).ByCanonicalStart, cues[0]);
+        var log = new SpeakerDecisionLog();
+        var hash = HintsFingerprint.Sha256Hex(Path.Combine(directory, ShowPaths.HintJson));
+        var context = new SpeakerExportContext
+        {
+            ShowId = "sample-show",
+            HintsFile = ShowPaths.HintJson,
+            HintsSha256 = hash,
+            CueOrder = cues.Select(cue => cue.Identity).ToArray(),
+        };
+        log.Append(directory, ReviewEditor.Confirm(cues[0], hint, soloClean: true).Decision!, context);
+        log.Append(directory, ReviewEditor.Unsure(cues[0], hint).Decision!, context);
+        log.Append(directory, ReviewEditor.Fix(cues[0], "Yuka Eura", soloClean: false, hint).Decision!, context);
+
+        var canonical = File.ReadAllLines(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+        Assert.Equal(2, canonical.Length);
+        Assert.Contains("\"record\":\"header\"", canonical[0]);
+        Assert.Contains("\"show_id\":\"sample-show\"", canonical[0]);
+        Assert.Contains("\"hints_file\":\"" + ShowPaths.HintJson + "\"", canonical[0]);
+        Assert.Contains("\"hints_sha256\":\"" + hash + "\"", canonical[0]);
+        Assert.Contains("\"action\":\"fix\"", canonical[1]);
+        Assert.Contains("\"speaker\":\"Yuka Eura\"", canonical[1]);
+        Assert.Contains("\"solo_clean\":false", canonical[1]);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", canonical[1]);
+        Assert.Contains("\"confidence_was\":\"medium\"", canonical[1]);
+        Assert.Contains("\"cue_end\":\"0:00:03.20\"", canonical[1]);
+        Assert.DoesNotContain("confirm", canonical[1]);
+
+        var history = File.ReadAllLines(Path.Combine(directory, ShowPaths.SpeakerHistory));
+        Assert.Equal(3, history.Length);
+        Assert.Contains("\"action\":\"confirm\"", history[0]);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", history[0]);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
+        Assert.Equal(SpeakerAction.Fix, Assert.Single(log.Read(directory)).Action);
+
+        var patch = Path.Combine(directory, ShowPaths.SubtitlePatch);
+        Assert.False(File.Exists(patch));
+    }
+
+    [Fact]
+    public void LegacySpeakerFileStillLatestWinsAndGainsAHeader()
+    {
+        var directory = CopySample();
+        Directory.CreateDirectory(Path.Combine(directory, "review"));
+        var file = Path.Combine(directory, ShowPaths.SpeakerDecisions);
+        File.WriteAllText(
+            file,
+            """
+            {"action":"confirm","cue_start":"0:00:01.00","name":"Hiiro","solo_clean":true}
+            {"action":"fix","cue_start":"0:00:01.00","name":"Sae","solo_clean":false}
+            {"action":"unsure","cue_start":"0:00:08.00"}
+
+            """);
+        var log = new SpeakerDecisionLog();
+        var before = SpeakerDecisions.LatestByCue(log.Read(directory));
+        Assert.Equal("Sae", before["0:00:01.00"].Speaker);
+        Assert.False(before["0:00:01.00"].SoloClean);
+        Assert.Equal(SpeakerAction.Unsure, before["0:00:08.00"].Action);
+        Assert.False(before["0:00:08.00"].SoloClean);
+
+        var cue = Only("0:00:08.00", "0:00:10.00", "Member", "Hi");
+        var hint = new SpeakerHint
+        {
+            Start = "0:00:08.00",
+            End = "0:00:10.00",
+            Segment = "1",
+            CurrentTag = "A",
+            JaText = "",
+            HintName = "Yuka Akiyoshi",
+            Confidence = HintConfidence.High,
+        };
+        log.Append(
+            directory,
+            ReviewEditor.Confirm(cue, hint, soloClean: true).Decision!,
+            new SpeakerExportContext
+            {
+                ShowId = "250510",
+                HintsFile = ShowPaths.HintJson,
+                HintsSha256 = "abc",
+            });
+
+        var lines = File.ReadAllLines(file);
+        Assert.Contains("\"show_id\":\"250510\"", lines[0]);
+        Assert.Contains("\"hints_sha256\":\"abc\"", lines[0]);
+        Assert.Equal(3, lines.Length);
+        var body = string.Join('\n', lines.Skip(1));
+        Assert.Contains("\"speaker\":\"Sae\"", body);
+        Assert.Contains("\"solo_clean\":false", body);
+        Assert.Contains("\"action\":\"confirm\"", body);
+        Assert.Contains("\"speaker\":\"Yuka Akiyoshi\"", body);
+        Assert.Contains("\"hint_was\":\"Yuka Akiyoshi\"", body);
+        Assert.DoesNotContain("\"name\":", body);
+        var history = File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerHistory));
+        Assert.Contains("\"name\":\"Hiiro\"", history);
+        Assert.Contains("\"action\":\"confirm\"", history);
+    }
+
+    [Fact]
+    public void FullNamesResolveAndKokohaStaysAmbiguous()
+    {
+        var manifest = new ShowManifest
+        {
+            Id = "250510",
+            Title = "Show",
+            Ass = "a.ass",
+            Members =
+            [
+                new ShowMember { Name = "Kokoha Eguchi", Nickname = "Kokoha", Ja = "江口心々華" },
+                new ShowMember { Name = "Kokoha Fujino", Nickname = "Kokoha", Ja = "藤野心葉" },
+                new ShowMember { Name = "Hiiro Yamano", Nickname = "Hiiro", Ja = "山野日彩" },
+                new ShowMember { Name = "Sae Nakama", Ja = "仲間江" },
+            ],
+        };
+        Assert.Equal("Hiiro Yamano", SpeakerNames.Resolve(manifest, "Hiiro").Speaker);
+        Assert.Equal("Hiiro", SpeakerNames.Resolve(manifest, "Hiiro").Display);
+        Assert.Equal("Sae Nakama", SpeakerNames.Resolve(manifest, "Sae").Speaker);
+        Assert.Null(SpeakerNames.Resolve(manifest, "Sae").Display);
+        Assert.Equal("Kokoha", SpeakerNames.Resolve(manifest, "Kokoha").Speaker);
+        Assert.Null(SpeakerNames.Resolve(manifest, "Kokoha").Display);
+        Assert.Equal("Kokoha Eguchi", SpeakerNames.Resolve(manifest, "Kokoha Eguchi").Speaker);
+        Assert.Equal("Kokoha", SpeakerNames.Resolve(manifest, "Kokoha Eguchi").Display);
+        Assert.Equal("All", SpeakerNames.Resolve(manifest, "All").Speaker);
+
+        var labels = SpeakerNames.PickerLabels(manifest);
+        Assert.Equal("Hiiro", labels["Hiiro Yamano"]);
+        Assert.False(labels.ContainsKey("Kokoha Eguchi"));
+        Assert.False(labels.ContainsKey("Kokoha Fujino"));
+        Assert.Contains("Kokoha Eguchi", SpeakerCatalog.PickerEntries(manifest, []));
+        Assert.Contains("Kokoha Fujino", SpeakerCatalog.PickerEntries(manifest, []));
+
+        var cue = Only("0:00:01.00", "0:00:03.20", "Member", "Hi");
+        var hint = new SpeakerHint
+        {
+            Start = "0:00:01.00",
+            End = "0:00:03.20",
+            Segment = "1",
+            CurrentTag = "A",
+            JaText = "",
+            HintName = "Hiiro",
+            Confidence = HintConfidence.High,
+        };
+        var confirm = ReviewEditor.Confirm(cue, hint, soloClean: true, manifest);
+        Assert.Equal(SpeakerAction.Confirm, confirm.Decision!.Action);
+        Assert.Equal("Hiiro Yamano", confirm.Decision.Speaker);
+        Assert.Equal("Hiiro", confirm.Decision.SpeakerDisplay);
+        Assert.Equal("Hiiro", confirm.Decision.HintWas);
+        Assert.Equal(HintConfidence.High, confirm.Decision.ConfidenceWas);
+        Assert.True(confirm.Decision.SoloClean);
+        Assert.Equal("Hiiro Yamano", confirm.Patch!.Name);
+    }
+
+    [Fact]
+    public void SplitAtPlayheadWritesSpeakerParts()
+    {
+        var (view, clock) = OpenView();
+        var before = File.ReadAllBytes(Path.Combine(view.ShowDirectory!, "sample.en.ass"));
+        view.Selected = view.Rows[0];
+        view.SyncPlayhead();
+        clock.PositionSeconds = 2;
+        view.Part2Speaker = "Yuka Eura";
+        view.Part2Solo = true;
+        view.SplitCommand.Execute(null);
+
+        var lines = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
+        var split = lines.Single(line => line.Contains("\"action\":\"split\""));
+        Assert.Contains("\"cue_end\"", split);
+        Assert.Contains("\"speaker\":\"Kokoha Eguchi\"", split);
+        Assert.Contains("\"speaker\":\"Yuka Eura\"", split);
+        Assert.Contains("\"solo_clean\":false", split);
+        Assert.Contains("\"solo_clean\":true", split);
+        Assert.Contains("\"hint_was\"", split);
+        Assert.Contains("\"show_id\":\"sample-show\"", lines[0]);
+        Assert.Contains("\"hints_sha256\"", lines[0]);
+        var patch = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"op\":\"split\"", patch);
+        Assert.DoesNotContain("\"action\"", patch);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(view.ShowDirectory!, "sample.en.ass")));
+        Assert.Equal(6, view.Rows.Count);
+    }
+
+    [Fact]
+    public void SoloAndTextMismatchStayOnTheCueAndTheRow()
+    {
+        var (view, clock) = OpenView();
+        view.Selected = view.Rows[0];
+        view.ConfirmCommand.Execute(null);
+        var row = view.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
+        Assert.Equal("✓S", row.ReviewMark);
+
+        view.ToggleSoloClean();
+        Assert.False(view.SoloClean);
+        Assert.Equal("✓", row.ReviewMark);
+        var lines = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("\"action\":\"confirm\"", lines[1]);
+        Assert.Contains("\"solo_clean\":false", lines[1]);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", lines[1]);
+        Assert.Contains("\"cue_end\"", lines[1]);
+        Assert.Equal(2, File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerHistory)).Length);
+
+        view.ToggleTextMismatch();
+        Assert.Equal("✓≠", row.ReviewMark);
+        var after = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
+        Assert.Equal(2, after.Length);
+        Assert.Contains("\"action\":\"confirm\"", after[1]);
+        Assert.Contains("\"text_mismatch\":true", after[1]);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", after[1]);
+
+        view.Selected = view.Rows[1];
+        view.TextMismatchCommand.Execute(null);
+        var mismatch = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"cue_start\":\"0:00:03.20\""));
+        Assert.Contains("\"action\":\"fix\"", mismatch);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", mismatch);
+        Assert.Contains("\"text_mismatch\":true", mismatch);
+        Assert.Contains("\"solo_clean\":", mismatch);
+        Assert.Equal("✓S≠", view.Rows.Single(item => item.Cue.Identity == "0:00:03.20").ReviewMark);
+
+        view.Selected = view.Rows[0];
+        view.SyncPlayhead();
+        clock.PositionSeconds = 2;
+        view.SplitCommand.Execute(null);
+        var split = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\":\"split\""));
+        Assert.Contains("\"text_mismatch\":true", split);
+        Assert.Contains("\"cue_start\":\"0:00:01.00\"", split);
     }
 
     private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null)

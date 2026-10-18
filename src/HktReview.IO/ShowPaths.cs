@@ -19,4 +19,7 @@ public static class ShowPaths
     public const string ReviewDirectory = "review";
 
     public const string SpeakerDecisions = "review/speaker_decisions.jsonl";
+
+    /// <summary>Append-only raw speaker log. Not the file Diarizer should join.</summary>
+    public const string SpeakerHistory = "review/speaker_decisions.history.jsonl";
 }

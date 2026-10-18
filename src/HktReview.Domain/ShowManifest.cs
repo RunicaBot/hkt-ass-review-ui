@@ -4,7 +4,8 @@ namespace HktReview.Domain;
 
 /// <summary>
 /// <c>show.json</c> at the root of a feedback pack. Member <see cref="ShowMember.Name"/>
-/// is copied verbatim into the ASS Name field and the speaker picker.
+/// is the canonical English full name stored on a speaker decision and copied into ASS Name.
+/// <see cref="ShowMember.Nickname"/> is the optional short label shown in the picker.
 /// </summary>
 public sealed record ShowManifest
 {
@@ -28,6 +29,10 @@ public sealed record ShowMember
 {
     [JsonPropertyName("name")]
     public required string Name { get; init; }
+
+    /// <summary>Short label shown in the picker. Omitted from the export when it matches <see cref="Name"/>.</summary>
+    [JsonPropertyName("nickname")]
+    public string? Nickname { get; init; }
 
     [JsonPropertyName("ja")]
     public required string Ja { get; init; }

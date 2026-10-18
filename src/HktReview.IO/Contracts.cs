@@ -36,15 +36,18 @@ public interface ISubtitlePatchLog
 public interface ISpeakerHintSource
 {
     IReadOnlyList<SpeakerHint> Load(string showDirectory);
+
+    /// <summary>Pack-relative path of the hints file that <see cref="Load"/> used, or null.</summary>
+    string? LoadedRelativePath(string showDirectory);
 }
 
 /// <summary>
-/// Appends one speaker decision to <see cref="ShowPaths.SpeakerDecisions"/>.
-/// Creates <c>review/</c> on first append. Earlier lines stay on disk.
+/// Writes the canonical speaker export at <see cref="ShowPaths.SpeakerDecisions"/>
+/// and appends the raw line to <see cref="ShowPaths.SpeakerHistory"/>.
 /// </summary>
 public interface ISpeakerDecisionLog
 {
     IReadOnlyList<SpeakerDecision> Read(string showDirectory);
 
-    void Append(string showDirectory, SpeakerDecision decision);
+    void Append(string showDirectory, SpeakerDecision decision, SpeakerExportContext? context = null);
 }

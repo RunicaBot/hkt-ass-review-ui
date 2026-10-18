@@ -110,6 +110,7 @@ public sealed class MainWindowViewModel : Observable
         ConfirmCommand = new RelayCommand(ConfirmHint, () => IsSpeechSelected);
         FixCommand = new RelayCommand(FixSpeaker, () => IsSpeechSelected);
         UnsureCommand = new RelayCommand(MarkUnsure, () => IsSpeechSelected);
+        TextMismatchCommand = new RelayCommand(ToggleTextMismatch, () => IsSpeechSelected);
         SplitSpeakersCommand = new RelayCommand(SplitSpeakers, () => IsSpeechSelected && HasVideo);
         ShowAllCommand = new RelayCommand(() => SetQueue(CueQueueMode.All));
         ShowUnsureCommand = new RelayCommand(() => SetQueue(CueQueueMode.Unsure));
@@ -121,6 +122,8 @@ public sealed class MainWindowViewModel : Observable
     public ObservableCollection<CueRow> VisibleRows { get; } = [];
 
     public ObservableCollection<string> Speakers { get; } = [];
+
+    public Dictionary<string, string> SpeakerLabels { get; } = new(StringComparer.Ordinal);
 
     public event EventHandler<CueRow?>? ActiveRowChanged;
 
@@ -183,6 +186,8 @@ public sealed class MainWindowViewModel : Observable
     public RelayCommand FixCommand { get; }
 
     public RelayCommand UnsureCommand { get; }
+
+    public RelayCommand TextMismatchCommand { get; }
 
     public RelayCommand SplitSpeakersCommand { get; }
 
@@ -319,7 +324,7 @@ public sealed class MainWindowViewModel : Observable
             Part2Speaker = value?.Hint?.RunnerUp is { Length: > 0 } runner && Speakers.Contains(runner)
                 ? runner
                 : null;
-            SetSoloSubject(SuggestedSpeaker(value));
+            ApplySoloFromRow(value);
             RefreshDetail();
             NotifySelection();
             if (value is not null && _hasVideo)
@@ -666,7 +671,33 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        Commit(ReviewEditor.Split(cue, TimelineSeconds(), Part2Speaker ?? cue.Name, Part2Text), "split");
+        if (cue.Kind == CueKind.Note)
+        {
+            Commit(ReviewEditor.Split(cue, TimelineSeconds(), Part2Speaker ?? cue.Name, Part2Text), "split");
+            return;
+        }
+
+        var first = ChosenName();
+        if (string.IsNullOrWhiteSpace(first) && cue.Name is not ("Member" or "Note" or ""))
+        {
+            first = cue.Name;
+        }
+
+        var second = string.IsNullOrWhiteSpace(Part2Speaker) ? first : Part2Speaker;
+        var mismatch = SpeakerDecisions.ForCue(_decisions, cue.Identity)?.TextMismatch ?? false;
+        CommitSpeaker(
+            ReviewEditor.SplitSpeakers(
+                cue,
+                TimelineSeconds(),
+                first,
+                SoloClean,
+                second,
+                Part2Solo,
+                Part2Text,
+                Selected?.Hint,
+                _manifest,
+                mismatch),
+            "split");
     }
 
     private void MergeNext()
@@ -728,7 +759,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        CommitSpeaker(ReviewEditor.Confirm(cue, Selected?.Hint, SoloClean), "confirm", advance: true);
+        CommitSpeaker(ReviewEditor.Confirm(cue, Selected?.Hint, SoloClean, _manifest), "confirm", advance: true);
     }
 
     private void FixSpeaker()
@@ -738,7 +769,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        CommitSpeaker(ReviewEditor.Fix(cue, ChosenName(), SoloClean, Selected?.Hint), "fix", advance: true);
+        CommitSpeaker(ReviewEditor.Fix(cue, ChosenName(), SoloClean, Selected?.Hint, _manifest), "fix", advance: true);
     }
 
     private void MarkUnsure()
@@ -759,8 +790,19 @@ public sealed class MainWindowViewModel : Observable
         }
 
         var first = ChosenName() ?? cue.Name;
+        var mismatch = SpeakerDecisions.ForCue(_decisions, cue.Identity)?.TextMismatch ?? false;
         CommitSpeaker(
-            ReviewEditor.SplitSpeakers(cue, TimelineSeconds(), first, SoloClean, Part2Speaker, Part2Solo, Part2Text, Selected?.Hint),
+            ReviewEditor.SplitSpeakers(
+                cue,
+                TimelineSeconds(),
+                first,
+                SoloClean,
+                Part2Speaker,
+                Part2Solo,
+                Part2Text,
+                Selected?.Hint,
+                _manifest,
+                mismatch),
             "split");
     }
 
@@ -796,7 +838,7 @@ public sealed class MainWindowViewModel : Observable
 
     public void ToggleSoloClean()
     {
-        if (!IsSpeechSelected)
+        if (!IsSpeechSelected || Selected is null)
         {
             return;
         }
@@ -810,7 +852,76 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        SoloClean = !SoloClean;
+        var next = !SoloClean;
+        var decision = SpeakerDecisions.ForCue(_decisions, Selected.Cue.Identity);
+        if (decision is null)
+        {
+            SoloClean = next;
+            Status = next
+                ? "Solo clean is on. It is saved with the next speaker action."
+                : "Solo clean is off. It is saved with the next speaker action.";
+            return;
+        }
+
+        var result = ReviewEditor.SetSolo(Selected.Cue, decision, _soloSubject, next);
+        if (!result.Ok)
+        {
+            Status = result.Error ?? "Solo clean was not written.";
+            return;
+        }
+
+        SoloClean = next;
+        CommitSpeaker(result, "solo clean");
+    }
+
+    public void ToggleTextMismatch()
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        if (cue.Kind == CueKind.Note)
+        {
+            Status = "Notes do not take a text mismatch.";
+            return;
+        }
+
+        var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        var next = !(existing?.TextMismatch ?? false);
+        if (existing is not null)
+        {
+            CommitSpeaker(ReviewEditor.SetTextMismatch(existing, next), next ? "text mismatch" : "clear text mismatch");
+            return;
+        }
+
+        if (!next)
+        {
+            return;
+        }
+
+        var raw = ChosenName();
+        if (string.IsNullOrWhiteSpace(raw) && cue.Name is not ("Member" or "Note" or ""))
+        {
+            raw = cue.Name;
+        }
+
+        var hint = Selected?.Hint;
+        var resolved = string.IsNullOrWhiteSpace(raw) ? null : SpeakerNames.Resolve(_manifest, raw).Speaker;
+        var hintSpeaker = hint is null ? null : SpeakerNames.Resolve(_manifest, hint.HintName).Speaker;
+        if (hint is not null && (resolved is null || resolved == hintSpeaker))
+        {
+            CommitSpeaker(ReviewEditor.Confirm(cue, hint, SoloClean, _manifest, textMismatch: true), "text mismatch");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            CommitSpeaker(ReviewEditor.Fix(cue, raw, SoloClean, hint, _manifest, textMismatch: true), "text mismatch");
+            return;
+        }
+
+        Status = "Pick a speaker before flagging a text mismatch.";
     }
 
     public void SetQueue(CueQueueMode mode)
@@ -851,7 +962,7 @@ public sealed class MainWindowViewModel : Observable
         var identity = Selected?.Cue.Identity;
         try
         {
-            _decisionsLog.Append(_showDirectory, result.Decision);
+            _decisionsLog.Append(_showDirectory, result.Decision, ExportContext());
             if (result.Patch is not null)
             {
                 _patches.Append(_showDirectory, result.Patch);
@@ -867,7 +978,7 @@ public sealed class MainWindowViewModel : Observable
 
             Status = warnings.Count > 0
                 ? string.Join(" ", warnings)
-                : $"Appended {verb} to {ShowPaths.SpeakerDecisions}.";
+                : $"Wrote {verb} to {ShowPaths.SpeakerDecisions}.";
         }
         catch (Exception ex)
         {
@@ -982,16 +1093,19 @@ public sealed class MainWindowViewModel : Observable
         foreach (var cue in cues)
         {
             var hint = HintJoin.ForCue(_hintMap, cue);
-            var reviewed = SpeakerDecisions.ForCue(_decisions, cue.Identity) is not null;
+            var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+            var reviewed = decision is not null;
+            var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
+            var mismatch = decision?.TextMismatch == true;
             if (pool.TryGetValue(cue.Identity, out var queue) && queue.Count > 0)
             {
                 var row = queue.Dequeue();
-                row.Update(cue, hint, reviewed);
+                row.Update(cue, hint, reviewed, solo, mismatch);
                 next.Add(row);
             }
             else
             {
-                next.Add(new CueRow(cue, hint, reviewed));
+                next.Add(new CueRow(cue, hint, reviewed, solo, mismatch));
             }
         }
 
@@ -1123,11 +1237,72 @@ public sealed class MainWindowViewModel : Observable
         }
     }
 
-    private void SetSoloSubject(string? speaker)
+    private void ApplySoloFromRow(CueRow? row)
+    {
+        var decision = row is null ? null : SpeakerDecisions.ForCue(_decisions, row.Cue.Identity);
+        if (decision?.Action is SpeakerAction.Confirm or SpeakerAction.Fix && !string.IsNullOrWhiteSpace(decision.Name))
+        {
+            RememberSpeaker(decision.Name);
+            SetSoloSubject(decision.Name, decision.SoloClean);
+            return;
+        }
+
+        if (decision?.Action == SpeakerAction.Split && decision.Parts is { Count: > 0 } parts)
+        {
+            RememberSpeaker(parts[0].Name);
+            SetSoloSubject(parts[0].Name, parts[0].SoloClean);
+            return;
+        }
+
+        SetSoloSubject(SuggestedSpeaker(row));
+    }
+
+    private void RememberSpeaker(string name)
+    {
+        _restoring = true;
+        if (name.StartsWith("Guest:", StringComparison.Ordinal))
+        {
+            GuestText = name["Guest:".Length..];
+        }
+        else if (Speakers.Contains(name))
+        {
+            SelectedSpeaker = name;
+        }
+
+        _restoring = false;
+    }
+
+    private void SetSoloSubject(string? speaker, bool? saved = null)
     {
         _soloSubject = speaker;
-        SoloClean = SpeakerCatalog.AllowsSeed(speaker);
+        SoloClean = SpeakerCatalog.AllowsSeed(speaker) && (saved ?? true);
         Raise(nameof(SoloEnabled));
+    }
+
+    private SpeakerExportContext ExportContext()
+    {
+        string? hints = null;
+        string? hash = null;
+        if (_showDirectory is not null)
+        {
+            hints = _hintSource.LoadedRelativePath(_showDirectory);
+            if (hints is not null)
+            {
+                var absolute = Path.Combine(_showDirectory, hints);
+                if (File.Exists(absolute))
+                {
+                    hash = HintsFingerprint.Sha256Hex(absolute);
+                }
+            }
+        }
+
+        return new SpeakerExportContext
+        {
+            ShowId = _manifest?.Id,
+            HintsFile = hints,
+            HintsSha256 = hash,
+            CueOrder = _cues.Select(cue => cue.Identity).ToArray(),
+        };
     }
 
     private static string? SuggestedSpeaker(CueRow? row)
@@ -1228,9 +1403,15 @@ public sealed class MainWindowViewModel : Observable
         var keep = SelectedSpeaker;
         var names = SpeakerCatalog.PickerEntries(_manifest, _assCues.Select(cue => cue.Name));
         Speakers.Clear();
+        SpeakerLabels.Clear();
         foreach (var name in names)
         {
             Speakers.Add(name);
+        }
+
+        foreach (var pair in SpeakerNames.PickerLabels(_manifest))
+        {
+            SpeakerLabels[pair.Key] = pair.Value;
         }
 
         SelectedSpeaker = keep is not null && Speakers.Contains(keep) ? keep : null;
@@ -1288,14 +1469,15 @@ public sealed class MainWindowViewModel : Observable
 
     private static string Describe(SpeakerDecision decision)
     {
-        var solo = decision.SoloClean == true ? ", solo" : "";
+        var solo = decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false) ? ", solo" : "";
+        var mismatch = decision.TextMismatch ? ", text mismatch" : "";
         return decision.Action switch
         {
-            SpeakerAction.Confirm => $"confirm {decision.Name}{solo}",
-            SpeakerAction.Fix => $"fix {decision.Name}{solo}",
-            SpeakerAction.Unsure => "unsure",
-            SpeakerAction.Split => "split " + string.Join(" | ", decision.Parts?.Select(part => part.Name) ?? []),
-            _ => decision.Action.ToString(),
+            SpeakerAction.Confirm => $"confirm {decision.Name}{solo}{mismatch}",
+            SpeakerAction.Fix => $"fix {decision.Name}{solo}{mismatch}",
+            SpeakerAction.Unsure => "unsure" + mismatch,
+            SpeakerAction.Split => "split " + string.Join(" | ", decision.Parts?.Select(part => $"{part.Name}{(part.SoloClean ? " solo" : "")}") ?? []) + mismatch,
+            _ => decision.Action.ToString() ?? "",
         };
     }
 
@@ -1444,6 +1626,7 @@ public sealed class MainWindowViewModel : Observable
         ConfirmCommand.RaiseCanExecuteChanged();
         FixCommand.RaiseCanExecuteChanged();
         UnsureCommand.RaiseCanExecuteChanged();
+        TextMismatchCommand.RaiseCanExecuteChanged();
         SplitSpeakersCommand.RaiseCanExecuteChanged();
     }
 

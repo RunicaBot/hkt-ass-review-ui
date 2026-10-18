@@ -74,4 +74,29 @@ internal static class JsonlLog
         var json = JsonSerializer.Serialize(value, ReviewJson.Options);
         File.AppendAllText(path, json + "\n", Utf8);
     }
+
+    public static void ReplaceRaw(string path, IEnumerable<string> jsonLines)
+    {
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        if (path.EndsWith(".ass", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Refusing to write an ASS file.");
+        }
+
+        var builder = new StringBuilder();
+        foreach (var line in jsonLines)
+        {
+            builder.Append(line);
+            builder.Append('\n');
+        }
+
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, builder.ToString(), Utf8);
+        File.Move(temp, path, overwrite: true);
+    }
 }
