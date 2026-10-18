@@ -39,6 +39,12 @@ public partial class SpeakerPicker : UserControl
     private int _highlight = -1;
     private bool _updatingFilter;
 
+    /// <summary>
+    /// Raised when the reviewer picks the name that is already selected.
+    /// A different name updates <see cref="SelectedItem"/> instead.
+    /// </summary>
+    public event EventHandler<string>? PickedSame;
+
     public SpeakerPicker()
     {
         InitializeComponent();
@@ -336,8 +342,14 @@ public partial class SpeakerPicker : UserControl
             return;
         }
 
-        SelectedItem = _names[index];
+        var name = _names[index];
+        var changed = !string.Equals(SelectedItem, name, StringComparison.Ordinal);
+        SelectedItem = name;
         PickerPopup.IsOpen = false;
+        if (!changed)
+        {
+            PickedSame?.Invoke(this, name);
+        }
     }
 
     private void OnPopupKeyDown(object? sender, KeyEventArgs e)

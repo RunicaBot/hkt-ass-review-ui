@@ -5,7 +5,8 @@ namespace HktReview.IO;
 
 public sealed record SessionMemory(
     [property: JsonPropertyName("video")] string? Video,
-    [property: JsonPropertyName("speed")] double Speed);
+    [property: JsonPropertyName("speed")] double Speed,
+    [property: JsonPropertyName("follow_playback")] bool? FollowPlayback = null);
 
 public sealed class SessionStore
 {
@@ -23,10 +24,10 @@ public sealed class SessionStore
         return all.TryGetValue(key, out var memory) ? memory : null;
     }
 
-    public void Save(string showDirectory, string? video, double speed)
+    public void Save(string showDirectory, string? video, double speed, bool? followPlayback = null)
     {
         var all = Read();
-        all[Path.GetFullPath(showDirectory)] = new SessionMemory(video, speed);
+        all[Path.GetFullPath(showDirectory)] = new SessionMemory(video, speed, followPlayback);
         var directory = Path.GetDirectoryName(_path);
         if (!string.IsNullOrEmpty(directory))
         {

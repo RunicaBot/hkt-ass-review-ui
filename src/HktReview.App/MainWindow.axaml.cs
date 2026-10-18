@@ -15,6 +15,9 @@ public partial class MainWindow : Window
     private readonly MainWindowViewModel _viewModel;
     private readonly LibVlcClock _clock;
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _holdTimer;
+    private Action? _holdStep;
+    private bool _holding;
     private Avalonia.Vector? _cueScroll;
 
     public MainWindow()
@@ -51,7 +54,74 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _timer.Tick += (_, _) => _viewModel.SyncPlayhead();
         _timer.Start();
+        _holdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
+        _holdTimer.Tick += (_, _) =>
+        {
+            _holdTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _holdStep?.Invoke();
+        };
+        HookHoldNudge("NudgeBackCoarse", () => _viewModel.PreviewNudge(moveStart: true, moveEnd: true, -0.10));
+        HookHoldNudge("NudgeBackFine", () => _viewModel.PreviewNudge(moveStart: true, moveEnd: true, -0.01));
+        HookHoldNudge("NudgeForwardFine", () => _viewModel.PreviewNudge(moveStart: true, moveEnd: true, 0.01));
+        HookHoldNudge("NudgeForwardCoarse", () => _viewModel.PreviewNudge(moveStart: true, moveEnd: true, 0.10));
+        HookHoldNudge("NudgeStartBackCoarse", () => _viewModel.PreviewNudgeEdge(startEdge: true, -0.10));
+        HookHoldNudge("NudgeStartBackFine", () => _viewModel.PreviewNudgeEdge(startEdge: true, -0.01));
+        HookHoldNudge("NudgeStartForwardFine", () => _viewModel.PreviewNudgeEdge(startEdge: true, 0.01));
+        HookHoldNudge("NudgeStartForwardCoarse", () => _viewModel.PreviewNudgeEdge(startEdge: true, 0.10));
+        HookHoldNudge("NudgeEndBackCoarse", () => _viewModel.PreviewNudgeEdge(startEdge: false, -0.10));
+        HookHoldNudge("NudgeEndBackFine", () => _viewModel.PreviewNudgeEdge(startEdge: false, -0.01));
+        HookHoldNudge("NudgeEndForwardFine", () => _viewModel.PreviewNudgeEdge(startEdge: false, 0.01));
+        HookHoldNudge("NudgeEndForwardCoarse", () => _viewModel.PreviewNudgeEdge(startEdge: false, 0.10));
+        SpeakerMenu.PickedSame += (_, name) => _viewModel.ApplyPickedSpeaker(name);
         Opened += OnOpened;
+    }
+
+    private void HookHoldNudge(string name, Action preview)
+    {
+        if (this.FindControl<Button>(name) is not { } button)
+        {
+            return;
+        }
+
+        button.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed || !button.IsEffectivelyEnabled)
+            {
+                return;
+            }
+
+            e.Pointer.Capture(button);
+            e.Handled = true;
+            BeginHold(preview);
+        }, RoutingStrategies.Tunnel);
+        button.AddHandler(InputElement.PointerReleasedEvent, (_, _) => EndHold(), RoutingStrategies.Bubble);
+        button.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => EndHold(), RoutingStrategies.Bubble);
+    }
+
+    private void BeginHold(Action preview)
+    {
+        EndHold(commit: false);
+        _holding = true;
+        _holdStep = preview;
+        _holdTimer.Interval = TimeSpan.FromMilliseconds(380);
+        preview();
+        _holdTimer.Start();
+    }
+
+    private void EndHold(bool commit = true)
+    {
+        if (!_holding && !_holdTimer.IsEnabled)
+        {
+            return;
+        }
+
+        _holding = false;
+        _holdTimer.Stop();
+        _holdStep = null;
+        if (commit)
+        {
+            _viewModel.CommitRetimeGesture();
+        }
     }
 
     private void OnOpened(object? sender, EventArgs e)
@@ -116,6 +186,18 @@ public partial class MainWindow : Window
 
         // The speaker row may just have become visible. Place the popup after layout.
         Dispatcher.UIThread.Post(() => SpeakerMenu.Show(), DispatcherPriority.Background);
+        e.Handled = true;
+    }
+
+    private void OnHintClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: CueRow row })
+        {
+            return;
+        }
+
+        _viewModel.ActivateRow(row);
+        _viewModel.AcceptHint(row);
         e.Handled = true;
     }
 
@@ -360,6 +442,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        EndHold(commit: false);
         _timer.Stop();
         _clock.Dispose();
         base.OnClosed(e);

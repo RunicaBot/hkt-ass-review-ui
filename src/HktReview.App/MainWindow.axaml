@@ -49,6 +49,7 @@
         <Button Content="All cues" Command="{Binding ShowAllCommand}" />
         <Button Content="Unsure hints" Command="{Binding ShowUnsureCommand}" />
         <Button Content="Spot-check" Command="{Binding ShowSpotCheckCommand}" />
+        <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
       </StackPanel>
     <DataGrid x:Name="CueGrid"
@@ -83,7 +84,22 @@
         </DataGridTemplateColumn>
         <DataGridTextColumn Header="" Binding="{Binding ReviewMark}" Width="52" />
         <DataGridTextColumn Header="Text" Binding="{Binding Text}" Width="*" />
-        <DataGridTextColumn Header="Hint" Binding="{Binding HintName}" Width="160" />
+        <DataGridTemplateColumn Header="Hint" Width="160">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Button Classes="nameCell"
+                      Content="{Binding HintName}"
+                      Background="Transparent"
+                      BorderThickness="0"
+                      Padding="4,2"
+                      MinHeight="0"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Left"
+                      VerticalAlignment="Center"
+                      Click="OnHintClick" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
         <DataGridTemplateColumn Header="Confidence" Width="110">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate>
@@ -101,18 +117,18 @@
         <Button Content="Set text" Command="{Binding SetTextCommand}" Margin="0,0,6,6" />
         <Button Content="Set in" Command="{Binding SetInCommand}" Margin="0,0,6,6" />
         <Button Content="Set out" Command="{Binding SetOutCommand}" Margin="0,0,6,6" />
-        <Button Content="−0.10s" Command="{Binding NudgeBackCoarseCommand}" Margin="0,0,6,6" />
-        <Button Content="−0.01s" Command="{Binding NudgeBackFineCommand}" Margin="0,0,6,6" />
-        <Button Content="+0.01s" Command="{Binding NudgeForwardFineCommand}" Margin="0,0,6,6" />
-        <Button Content="+0.10s" Command="{Binding NudgeForwardCoarseCommand}" Margin="0,0,6,6" />
-        <Button Content="Start −0.10 (Q)" Command="{Binding NudgeStartBackCoarseCommand}" Margin="0,0,6,6" />
-        <Button Content="Start −0.01" Command="{Binding NudgeStartBackFineCommand}" Margin="0,0,6,6" />
-        <Button Content="Start +0.01" Command="{Binding NudgeStartForwardFineCommand}" Margin="0,0,6,6" />
-        <Button Content="Start +0.10 (W)" Command="{Binding NudgeStartForwardCoarseCommand}" Margin="0,0,6,6" />
-        <Button Content="End −0.10 (E)" Command="{Binding NudgeEndBackCoarseCommand}" Margin="0,0,6,6" />
-        <Button Content="End −0.01" Command="{Binding NudgeEndBackFineCommand}" Margin="0,0,6,6" />
-        <Button Content="End +0.01" Command="{Binding NudgeEndForwardFineCommand}" Margin="0,0,6,6" />
-        <Button Content="End +0.10 (R)" Command="{Binding NudgeEndForwardCoarseCommand}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeBackCoarse" Content="−0.10s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeBackFine" Content="−0.01s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeForwardFine" Content="+0.01s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeForwardCoarse" Content="+0.10s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartBackCoarse" Content="Start −0.10 (Q)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartBackFine" Content="Start −0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartForwardFine" Content="Start +0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartForwardCoarse" Content="Start +0.10 (W)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndBackCoarse" Content="End −0.10 (E)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndBackFine" Content="End −0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndForwardFine" Content="End +0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndForwardCoarse" Content="End +0.10 (R)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
         <Button Content="Split at playhead" Command="{Binding SplitCommand}" Margin="0,0,6,6" />
         <Button Content="Merge next" Command="{Binding MergeCommand}" Margin="0,0,6,6" />
         <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="0,0,6,6" />

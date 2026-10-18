@@ -444,11 +444,10 @@ public class ReviewTests
         var (view, _) = OpenView();
         Assert.Equal(5, view.VisibleRows.Count);
         view.Selected = view.Rows[0];
-        Assert.True(view.SoloClean);
+        Assert.False(view.SoloClean);
         Assert.True(view.SoloEnabled);
         view.ToggleSoloClean();
-        Assert.False(view.SoloClean);
-        view.ToggleSoloClean();
+        Assert.True(view.SoloClean);
         view.ConfirmCommand.Execute(null);
 
         var line = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))[^1];
@@ -894,20 +893,31 @@ public class ReviewTests
     {
         var (view, clock) = OpenView();
         view.Selected = view.Rows[0];
+        Assert.False(view.SoloClean);
         view.ConfirmCommand.Execute(null);
         var row = view.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
+        Assert.Equal("✓", row.ReviewMark);
+
+        view.ToggleSoloClean();
+        Assert.True(view.SoloClean);
         Assert.Equal("✓S", row.ReviewMark);
+        var lines = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("\"action\":\"confirm\"", lines[1]);
+        Assert.Contains("\"solo_clean\":true", lines[1]);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", lines[1]);
+        Assert.Contains("\"cue_end\"", lines[1]);
 
         view.ToggleSoloClean();
         Assert.False(view.SoloClean);
         Assert.Equal("✓", row.ReviewMark);
-        var lines = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
+        lines = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
         Assert.Equal(2, lines.Length);
         Assert.Contains("\"action\":\"confirm\"", lines[1]);
         Assert.Contains("\"solo_clean\":false", lines[1]);
         Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", lines[1]);
         Assert.Contains("\"cue_end\"", lines[1]);
-        Assert.Equal(2, File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerHistory)).Length);
+        Assert.Equal(3, File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerHistory)).Length);
 
         view.ToggleTextMismatch();
         Assert.Equal("✓≠", row.ReviewMark);
@@ -928,8 +938,8 @@ public class ReviewTests
         Assert.Contains("\"action\":\"fix\"", mismatch);
         Assert.Contains("\"speaker\":\"Kokoha Fujino\"", mismatch);
         Assert.Contains("\"text_mismatch\":true", mismatch);
-        Assert.Contains("\"solo_clean\":", mismatch);
-        Assert.Equal("✓S≠", view.Rows.Single(item => item.Cue.Identity == "0:00:03.20").ReviewMark);
+        Assert.Contains("\"solo_clean\":false", mismatch);
+        Assert.Equal("✓≠", view.Rows.Single(item => item.Cue.Identity == "0:00:03.20").ReviewMark);
 
         view.Selected = view.Rows[0];
         view.SyncPlayhead();
@@ -1037,8 +1047,6 @@ public class ReviewTests
         view.Selected = view.Rows[4];
         Assert.Equal("", view.GuestText);
         view.SelectedSpeaker = "Stagehand";
-        Assert.Contains("not in the show cast", view.Status);
-        view.FixCommand.Execute(null);
         var offCast = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
             .Single(line => line.Contains("\"speaker\":\"Stagehand\""));
         Assert.Contains("\"guest\":false", offCast);
@@ -1144,6 +1152,186 @@ public class ReviewTests
         var read = Assert.Single(new SpeakerDecisionLog().Read(directory));
         Assert.Equal("MC", read.Speaker);
         Assert.True(read.Guest);
+    }
+
+    [Fact]
+    public void PickingASpeakerWritesTheDecisionImmediately()
+    {
+        var (view, _) = OpenView();
+        var row = view.Rows.Single(item => item.Cue.Identity == "0:00:08.00");
+        view.Selected = row;
+        Assert.False(view.SoloClean);
+        view.GuestText = "MC";
+        view.Part2Speaker = "Kokoha Eguchi";
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)));
+
+        view.GuestText = "";
+        view.SoloClean = true;
+        Assert.Contains("next speaker", view.Status);
+        view.SelectedSpeaker = "Yuka Eura";
+
+        Assert.Equal("Yuka Eura", row.NameText);
+        Assert.True(view.SoloClean);
+        var fix = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"cue_start\":\"0:00:08.00\""));
+        Assert.Contains("\"action\":\"fix\"", fix);
+        Assert.Contains("\"speaker\":\"Yuka Eura\"", fix);
+        Assert.Contains("\"solo_clean\":true", fix);
+        Assert.Contains("\"hint_was\":\"Yuka Akiyoshi\"", fix);
+
+        view.SelectedSpeaker = "Yuka Akiyoshi";
+        var confirm = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"cue_start\":\"0:00:08.00\""));
+        Assert.Contains("\"action\":\"confirm\"", confirm);
+        Assert.Contains("\"speaker\":\"Yuka Akiyoshi\"", confirm);
+        Assert.Contains("\"solo_clean\":true", confirm);
+        Assert.Equal("Yuka Akiyoshi", row.NameText);
+
+        view.Selected = view.Rows[0];
+        Assert.False(view.SoloClean);
+        view.ConfirmCommand.Execute(null);
+        var hinted = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"cue_start\":\"0:00:01.00\""));
+        Assert.Contains("\"action\":\"confirm\"", hinted);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", hinted);
+        Assert.Contains("\"solo_clean\":false", hinted);
+    }
+
+    [Fact]
+    public void ClickingTheHintAcceptsThatSpeaker()
+    {
+        var (view, _) = OpenView();
+        view.AcceptHint(view.Rows[0]);
+        var row = view.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
+        Assert.Equal("Kokoha Fujino", row.NameText);
+        Assert.False(view.SoloClean);
+        var line = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(item => item.Contains("\"action\""));
+        Assert.Contains("\"action\":\"confirm\"", line);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", line);
+        Assert.Contains("\"solo_clean\":false", line);
+
+        view.AcceptHint(view.Rows[1]);
+        Assert.Contains("no hint", view.Status);
+        view.AcceptHint(view.Rows[2]);
+        Assert.Contains("Notes do not take a speaker", view.Status);
+        Assert.Single(File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)), item => item.Contains("\"action\""));
+    }
+
+    [Fact]
+    public void RetimePastANeighborReordersTheRowAndKeepsTheSelection()
+    {
+        var (view, _) = OpenView();
+        var moved = view.Rows.Single(item => item.Cue.Identity == "0:00:08.00");
+        view.Selected = moved;
+        var structure = 0;
+        view.RowsStructureChanging += (_, _) => structure++;
+
+        view.PreviewNudgeEdge(startEdge: true, -0.10);
+        Assert.Equal(0, structure);
+        Assert.Same(moved, view.Rows[3]);
+        Assert.Same(moved, view.Selected);
+        view.CommitRetimeGesture();
+        Assert.Equal("0:00:07.90", moved.Start);
+        Assert.Same(moved, view.Rows[3]);
+
+        view.PreviewNudgeEdge(startEdge: true, -3.10);
+        Assert.Equal(1, structure);
+        Assert.Equal("0:00:04.80", moved.Start);
+        Assert.Same(moved, view.Selected);
+        Assert.Same(moved, view.Rows[2]);
+        Assert.Same(moved, view.VisibleRows[2]);
+        Assert.Equal("0:00:05.00", view.Rows[3].Cue.Identity);
+        view.CommitRetimeGesture();
+
+        Assert.Same(moved, view.Selected);
+        Assert.Equal(
+            ["0:00:01.00", "0:00:03.20", "0:00:04.80", "0:00:05.00", "0:00:10.00"],
+            view.Rows.Select(item => item.Start).ToArray());
+        Assert.Equal(view.Rows.Select(item => item.Start), view.VisibleRows.Select(item => item.Start));
+        var retime = Assert.Single(new SubtitlePatchLog().Read(view.ShowDirectory!));
+        Assert.Equal("0:00:04.80", retime.NewStart);
+        Assert.Equal("0:00:10.00", retime.NewEnd);
+    }
+
+    [Fact]
+    public void HeldWholeCuePreviewWritesOneRetime()
+    {
+        var (view, _) = OpenView();
+        view.Selected = view.Rows[0];
+        view.PreviewNudge(moveStart: true, moveEnd: true, -0.10);
+        view.PreviewNudge(moveStart: true, moveEnd: true, -0.10);
+        view.PreviewNudge(moveStart: true, moveEnd: true, -0.10);
+        Assert.Equal("0:00:00.70", view.Rows[0].Start);
+        Assert.Equal("0:00:02.90", view.Rows[0].End);
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch)));
+        view.CommitRetimeGesture();
+
+        var retime = Assert.Single(new SubtitlePatchLog().Read(view.ShowDirectory!));
+        Assert.Equal("0:00:00.70", retime.NewStart);
+        Assert.Equal("0:00:02.90", retime.NewEnd);
+        Assert.Single(File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory)));
+    }
+
+    [Fact]
+    public void FollowPlaybackStopsScrollingUntilItIsTurnedBackOn()
+    {
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 8.5, DurationSeconds = 12 };
+        var (view, media) = OpenView(clock);
+        Assert.True(view.FollowPlayback);
+        var follows = 0;
+        CueRow? scrolled = null;
+        view.ActiveRowChanged += (_, row) =>
+        {
+            follows++;
+            scrolled = row;
+        };
+
+        view.SyncPlayhead();
+        Assert.Equal(1, follows);
+        Assert.Equal("0:00:08.00", scrolled!.Cue.Identity);
+
+        var kept = view.Rows[0];
+        view.Selected = kept;
+        view.FollowPlayback = false;
+        view.SyncPlayhead();
+        media.PositionSeconds = 10.5;
+        view.SyncPlayhead();
+        Assert.Equal(1, follows);
+        Assert.Same(kept, view.Selected);
+        Assert.True(view.Rows.Single(item => item.Cue.Identity == "0:00:10.00").IsActive);
+        Assert.False(kept.IsActive);
+
+        view.FollowPlayback = true;
+        Assert.Equal(2, follows);
+        Assert.Equal("0:00:10.00", scrolled!.Cue.Identity);
+        Assert.Same(kept, view.Selected);
+
+        var directory = view.ShowDirectory!;
+        view.FollowPlayback = false;
+        var again = new MainWindowViewModel(
+            new FakeClock { PositionSeconds = 1, DurationSeconds = 12 },
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(directory, "session.json")));
+        again.OpenPack(directory);
+        Assert.False(again.FollowPlayback);
+
+        var store = new SessionStore(Path.Combine(directory, "plain-session.json"));
+        store.Save(directory, Path.Combine(directory, "lod.mp4"), 1);
+        var plain = new MainWindowViewModel(
+            new FakeClock { PositionSeconds = 1, DurationSeconds = 12 },
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            store);
+        plain.OpenPack(directory);
+        Assert.True(plain.FollowPlayback);
     }
 
     private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null)

@@ -35,6 +35,10 @@ public sealed class MainWindowViewModel : Observable
     private CueRow? _lastActive;
     private CueQueueMode _queueMode = CueQueueMode.All;
     private string? _soloSubject;
+    private bool _followPlayback = true;
+    private bool _loadingSolo;
+    private bool _applyingSpeaker;
+    private CueRow? _playingRow;
     private bool _gestureOpen;
     private bool _committingGesture;
     private string? _gestureIdentity;
@@ -267,7 +271,7 @@ public sealed class MainWindowViewModel : Observable
 
             if (!_restoring && !string.IsNullOrWhiteSpace(value))
             {
-                SetSoloSubject(SpeakerCatalog.ParseGuest(value)?.Name);
+                RetargetSolo(SpeakerCatalog.ParseGuest(value)?.Name);
             }
         }
     }
@@ -303,8 +307,12 @@ public sealed class MainWindowViewModel : Observable
                     _restoring = false;
                 }
 
-                SetSoloSubject(value);
+                RetargetSolo(value);
                 WarnIfOffCast(value);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    ApplyPickedSpeaker(value, guest: false);
+                }
             }
         }
     }
@@ -318,7 +326,34 @@ public sealed class MainWindowViewModel : Observable
     public bool SoloClean
     {
         get => _soloClean;
-        set => Set(ref _soloClean, value);
+        set
+        {
+            if (!Set(ref _soloClean, value) || _loadingSolo || _restoring)
+            {
+                return;
+            }
+
+            PersistSolo(value);
+        }
+    }
+
+    public bool FollowPlayback
+    {
+        get => _followPlayback;
+        set
+        {
+            if (!Set(ref _followPlayback, value))
+            {
+                return;
+            }
+
+            PersistSession();
+            if (value && _playingRow is not null)
+            {
+                _lastActive = _playingRow;
+                ActiveRowChanged?.Invoke(this, _playingRow);
+            }
+        }
     }
 
     public bool Part2Solo
@@ -568,8 +603,9 @@ public sealed class MainWindowViewModel : Observable
             row.IsActive = mark;
         }
 
+        _playingRow = active;
         var settled = _seekTarget is null;
-        if (playing && !_scrubbing && settled && !ReferenceEquals(active, _lastActive)
+        if (_followPlayback && playing && !_scrubbing && settled && !ReferenceEquals(active, _lastActive)
             && (_queueMode == CueQueueMode.All || (active is not null && VisibleRows.Contains(active))))
         {
             _lastActive = active;
@@ -685,8 +721,20 @@ public sealed class MainWindowViewModel : Observable
     /// <summary>
     /// Moves one edge on screen. The file is written once, from <see cref="CommitRetimeGesture"/>.
     /// </summary>
-    public void PreviewNudgeEdge(bool startEdge, double delta)
+    public void PreviewNudgeEdge(bool startEdge, double delta) =>
+        PreviewNudge(moveStart: startEdge, moveEnd: !startEdge, delta);
+
+    /// <summary>
+    /// Moves one or both edges on screen. The file is written once, from <see cref="CommitRetimeGesture"/>.
+    /// </summary>
+    public void PreviewNudge(bool moveStart, bool moveEnd, double delta)
     {
+        if (moveStart && moveEnd && !HasVideo)
+        {
+            Status = "Open a video to use the playhead.";
+            return;
+        }
+
         if (_selected is null)
         {
             Status = "Select a cue.";
@@ -707,8 +755,8 @@ public sealed class MainWindowViewModel : Observable
             _gestureOpen = true;
         }
 
-        var newStart = _gestureStart + (startEdge ? delta : 0);
-        var newEnd = _gestureEnd + (startEdge ? 0 : delta);
+        var newStart = _gestureStart + (moveStart ? delta : 0);
+        var newEnd = _gestureEnd + (moveEnd ? delta : 0);
         if (newStart < 0)
         {
             Status = "The cue would start before 0:00:00.00.";
@@ -734,6 +782,7 @@ public sealed class MainWindowViewModel : Observable
         var reviewed = decision is not null;
         var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
         _selected.Update(preview, _selected.Hint, reviewed, solo, decision?.TextMismatch == true);
+        SortDisplayedRows();
         Status = $"Preview {preview.DisplayStart}–{preview.DisplayEnd}. Release to write one retime.";
     }
 
@@ -984,33 +1033,91 @@ public sealed class MainWindowViewModel : Observable
 
         if (!SpeakerCatalog.AllowsSeed(_soloSubject))
         {
+            _loadingSolo = true;
             SoloClean = false;
+            _loadingSolo = false;
             Status = string.IsNullOrWhiteSpace(_soloSubject)
                 ? "Choose a single speaker before marking a seed."
                 : $"{_soloSubject} is not an enrollment seed.";
             return;
         }
 
-        var next = !SoloClean;
-        var decision = SpeakerDecisions.ForCue(_decisions, Selected.Cue.Identity);
-        if (decision is null)
+        SoloClean = !SoloClean;
+    }
+
+    /// <summary>
+    /// Writes the named speaker now. A pick that resolves to the current hint is a confirm.
+    /// Any other pick is a fix. <c>C</c> remains confirm-the-hint.
+    /// </summary>
+    public void ApplyPickedSpeaker(string? name, bool guest = false)
+    {
+        if (_applyingSpeaker || _restoring || string.IsNullOrWhiteSpace(name))
         {
-            SoloClean = next;
-            Status = next
-                ? "Solo clean is on. It is saved with the next speaker action."
-                : "Solo clean is off. It is saved with the next speaker action.";
             return;
         }
 
-        var result = ReviewEditor.SetSolo(Selected.Cue, decision, _soloSubject, next);
-        if (!result.Ok)
+        if (!TryCue(time: false, out var cue) || cue.Kind == CueKind.Note)
         {
-            Status = result.Error ?? "Solo clean was not written.";
             return;
         }
 
-        SoloClean = next;
-        CommitSpeaker(result, "solo clean");
+        var label = SpeakerNames.Resolve(_manifest, name);
+        if (guest)
+        {
+            label = label with { Guest = true };
+        }
+
+        var hint = Selected?.Hint;
+        var hintSpeaker = hint is null ? null : SpeakerNames.Resolve(_manifest, hint.HintName).Speaker;
+        var agrees = hint is not null && !label.Guest && label.Speaker == hintSpeaker;
+        _applyingSpeaker = true;
+        try
+        {
+            if (agrees)
+            {
+                CommitSpeaker(ReviewEditor.Confirm(cue, hint, SoloClean, _manifest), "confirm", advance: true);
+                return;
+            }
+
+            CommitSpeaker(
+                ReviewEditor.Fix(cue, label.Speaker, SoloClean, hint, _manifest, guest: label.Guest),
+                "fix",
+                advance: true);
+        }
+        finally
+        {
+            _applyingSpeaker = false;
+        }
+    }
+
+    public void AcceptHint(CueRow row)
+    {
+        if (row.Cue.Kind == CueKind.Note)
+        {
+            Status = "Notes do not take a speaker.";
+            return;
+        }
+
+        if (row.Hint?.HintName is not { Length: > 0 } hint)
+        {
+            Status = "This cue has no hint.";
+            return;
+        }
+
+        if (!ReferenceEquals(Selected, row))
+        {
+            Selected = row;
+        }
+
+        var label = SpeakerNames.Resolve(_manifest, hint);
+        _restoring = true;
+        if (Speakers.Contains(label.Speaker))
+        {
+            SelectedSpeaker = label.Speaker;
+        }
+
+        _restoring = false;
+        ApplyPickedSpeaker(label.Speaker, label.Guest);
     }
 
     public void ToggleTextMismatch()
@@ -1372,11 +1479,12 @@ public sealed class MainWindowViewModel : Observable
         }
 
         RowsStructureChanging?.Invoke(this, EventArgs.Empty);
+        var keep = _selected;
         _restoring = true;
         AlignRows(next);
-        if (_selected is not null && !Rows.Contains(_selected))
+        if (keep is not null && !Rows.Contains(keep))
         {
-            Selected = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
+            keep = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
         }
 
         if (_lastActive is not null && !Rows.Contains(_lastActive))
@@ -1384,13 +1492,14 @@ public sealed class MainWindowViewModel : Observable
             _lastActive = null;
         }
 
+        SyncVisible();
+        RestoreSelection(keep);
         _restoring = false;
         if (_selected is null)
         {
             EditorText = "";
         }
 
-        SyncVisible();
         RefreshDetail();
         RowsStructureChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -1420,7 +1529,11 @@ public sealed class MainWindowViewModel : Observable
 
             if (existing >= 0)
             {
-                rows.Move(existing, index);
+                // DataGrid does not apply a Move notification, so a retime that
+                // passes a neighbor would leave the old visual order.
+                var row = rows[existing];
+                rows.RemoveAt(existing);
+                rows.Insert(index, row);
             }
             else
             {
@@ -1496,7 +1609,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        SetSoloSubject(SuggestedSpeaker(row));
+        SetSoloSubject(SuggestedSpeaker(row), saved: false);
     }
 
     private void RememberSpeaker(string name, bool guest = false)
@@ -1517,11 +1630,112 @@ public sealed class MainWindowViewModel : Observable
         _restoring = false;
     }
 
-    private void SetSoloSubject(string? speaker, bool? saved = null)
+    private void SetSoloSubject(string? speaker, bool saved)
     {
         _soloSubject = speaker;
-        SoloClean = SpeakerCatalog.AllowsSeed(speaker) && (saved ?? true);
+        _loadingSolo = true;
+        SoloClean = SpeakerCatalog.AllowsSeed(speaker) && saved;
+        _loadingSolo = false;
         Raise(nameof(SoloEnabled));
+    }
+
+    /// <summary>
+    /// Points solo at a newly chosen name without turning the checkbox on.
+    /// A name that cannot be a seed clears it.
+    /// </summary>
+    private void RetargetSolo(string? speaker)
+    {
+        _soloSubject = speaker;
+        if (!SpeakerCatalog.AllowsSeed(speaker))
+        {
+            _loadingSolo = true;
+            SoloClean = false;
+            _loadingSolo = false;
+        }
+
+        Raise(nameof(SoloEnabled));
+    }
+
+    private void PersistSolo(bool value)
+    {
+        if (!IsSpeechSelected || Selected is null)
+        {
+            return;
+        }
+
+        var decision = SpeakerDecisions.ForCue(_decisions, Selected.Cue.Identity);
+        if (decision is null)
+        {
+            Status = value
+                ? "Solo clean is on. It is saved with the next speaker action."
+                : "Solo clean is off. It is saved with the next speaker action.";
+            return;
+        }
+
+        var result = ReviewEditor.SetSolo(Selected.Cue, decision, _soloSubject, value);
+        if (!result.Ok)
+        {
+            Status = result.Error ?? "Solo clean was not written.";
+            return;
+        }
+
+        CommitSpeaker(result, "solo clean");
+    }
+
+    private void SortDisplayedRows()
+    {
+        var ordered = Rows
+            .OrderBy(row => row.Cue.DisplayStartSeconds)
+            .ThenBy(row => row.Cue.Order)
+            .ThenBy(row => row.Cue.SubOrder)
+            .ToList();
+        var visible = VisibleRows
+            .OrderBy(row => row.Cue.DisplayStartSeconds)
+            .ThenBy(row => row.Cue.Order)
+            .ThenBy(row => row.Cue.SubOrder)
+            .ToList();
+        if (SameRows(Rows, ordered) && SameRows(VisibleRows, visible))
+        {
+            return;
+        }
+
+        var keep = _selected;
+        RowsStructureChanging?.Invoke(this, EventArgs.Empty);
+        _restoring = true;
+        Align(Rows, ordered);
+        Align(VisibleRows, visible);
+        RestoreSelection(keep);
+        _restoring = false;
+        RowsStructureChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RestoreSelection(CueRow? keep)
+    {
+        if (ReferenceEquals(_selected, keep))
+        {
+            return;
+        }
+
+        _selected = keep;
+        Raise(nameof(Selected));
+    }
+
+    private static bool SameRows(IReadOnlyList<CueRow> rows, IReadOnlyList<CueRow> next)
+    {
+        if (rows.Count != next.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (!ReferenceEquals(rows[i], next[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private ExportContext CurrentExport()
@@ -1819,6 +2033,24 @@ public sealed class MainWindowViewModel : Observable
             return null;
         }
 
+        var session = _sessions.Load(_showDirectory);
+        if (session is not null)
+        {
+            if (session.FollowPlayback is bool follow)
+            {
+                _followPlayback = follow;
+                Raise(nameof(FollowPlayback));
+            }
+
+            var index = Array.IndexOf(Speeds, session.Speed);
+            if (index >= 0)
+            {
+                _speedIndex = index;
+                _clock.SetRate(Speeds[_speedIndex]);
+                Raise(nameof(SpeedText));
+            }
+        }
+
         if (_manifest?.Video is { Length: > 0 } video)
         {
             var path = ResolveInside(_showDirectory, video);
@@ -1828,21 +2060,7 @@ public sealed class MainWindowViewModel : Observable
             }
         }
 
-        var session = _sessions.Load(_showDirectory);
-        if (session is null)
-        {
-            return null;
-        }
-
-        var index = Array.IndexOf(Speeds, session.Speed);
-        if (index >= 0)
-        {
-            _speedIndex = index;
-            _clock.SetRate(Speeds[_speedIndex]);
-            Raise(nameof(SpeedText));
-        }
-
-        return session.Video is not null && File.Exists(session.Video) ? session.Video : null;
+        return session?.Video is not null && File.Exists(session.Video) ? session.Video : null;
     }
 
     private void StepSpeed(int delta)
@@ -1866,7 +2084,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        _sessions.Save(_showDirectory, _videoPath, Speeds[_speedIndex]);
+        _sessions.Save(_showDirectory, _videoPath, Speeds[_speedIndex], _followPlayback);
     }
 
     private bool TryCue(bool time, out EffectiveCue cue)
