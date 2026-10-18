@@ -30,6 +30,7 @@ public partial class SpeakerPicker : UserControl
 
     private readonly List<string> _names = [];
     private readonly List<Button> _buttons = [];
+    private readonly List<Control> _coveredSiblings = [];
     private INotifyCollectionChanged? _watched;
     private int _columns = SpeakerGridLayout.MinColumns;
     private int _highlight = -1;
@@ -40,7 +41,11 @@ public partial class SpeakerPicker : UserControl
         InitializeComponent();
         PopupRoot.AddHandler(KeyDownEvent, OnPopupKeyDown, RoutingStrategies.Tunnel);
         FilterBox.TextChanged += (_, _) => OnFilterChanged();
-        PickerPopup.Closed += (_, _) => ClearFilter();
+        PickerPopup.Closed += (_, _) =>
+        {
+            ClearFilter();
+            RestoreSiblingControls();
+        };
         UpdateFace();
     }
 
@@ -69,6 +74,8 @@ public partial class SpeakerPicker : UserControl
         set => SetValue(WatermarkProperty, value);
     }
 
+    public void Show() => Open();
+
     private void OnFaceClick(object? sender, RoutedEventArgs e)
     {
         if (PickerPopup.IsOpen)
@@ -87,13 +94,43 @@ public partial class SpeakerPicker : UserControl
         var names = ReadNames();
         _columns = SpeakerGridLayout.ColumnCount(windowWidth, Math.Max(names.Count, 1));
         Host.Columns = _columns;
-        PickerPopup.Width = _columns * SpeakerGridLayout.ColumnWidth + 16;
+        // Cover the editor row. A narrower popup leaves the timing buttons
+        // visible beside the last column.
+        PickerPopup.Width = Math.Max(_columns * SpeakerGridLayout.ColumnWidth + 16, windowWidth - 36);
         FitPopup(root);
         _highlight = Math.Max(0, names.FindIndex(name => name == SelectedItem));
         ClearFilter();
         PickerPopup.IsOpen = true;
+        CoverSiblingControls();
         Rebuild(names);
         Dispatcher.UIThread.Post(() => FilterBox.Focus(), DispatcherPriority.Input);
+    }
+
+    private void CoverSiblingControls()
+    {
+        if (_coveredSiblings.Count > 0 || this.Parent is not Panel panel)
+        {
+            return;
+        }
+
+        foreach (var child in panel.Children)
+        {
+            if (!ReferenceEquals(child, this) && child is Control control && control.IsVisible)
+            {
+                control.IsVisible = false;
+                _coveredSiblings.Add(control);
+            }
+        }
+    }
+
+    private void RestoreSiblingControls()
+    {
+        foreach (var control in _coveredSiblings)
+        {
+            control.IsVisible = true;
+        }
+
+        _coveredSiblings.Clear();
     }
 
     private void FitPopup(Visual? root)
@@ -103,6 +140,7 @@ public partial class SpeakerPicker : UserControl
         var below = (root?.Bounds.Height ?? 860) - above - FaceButton.Bounds.Height;
         var openUp = above >= below;
         PickerPopup.Placement = openUp ? PlacementMode.TopEdgeAlignedLeft : PlacementMode.BottomEdgeAlignedLeft;
+        PickerPopup.VerticalOffset = 0;
         var room = Math.Max(180, (openUp ? above : below) - 8);
         PopupRoot.MaxHeight = room;
         GridScroll.MaxHeight = Math.Max(120, room - 64);

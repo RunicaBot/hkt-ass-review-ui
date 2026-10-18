@@ -42,6 +42,26 @@ public static class ReviewEditor
         return Retime(cue, AssClock.FromSeconds(start), AssClock.FromSeconds(end));
     }
 
+    /// <summary>
+    /// Moves one edge. The other edge stays. Refuses a start that is not before the end.
+    /// </summary>
+    public static EditResult NudgeEdge(EffectiveCue cue, bool start, double deltaSeconds)
+    {
+        var newStart = AssClock.ToSeconds(cue.DisplayStart) + (start ? deltaSeconds : 0);
+        var newEnd = AssClock.ToSeconds(cue.DisplayEnd) + (start ? 0 : deltaSeconds);
+        if (newStart < 0)
+        {
+            return EditResult.Fail("The cue would start before 0:00:00.00.");
+        }
+
+        if (newEnd <= newStart)
+        {
+            return EditResult.Fail("The out point has to be after the in point.");
+        }
+
+        return Retime(cue, AssClock.FromSeconds(newStart), AssClock.FromSeconds(newEnd));
+    }
+
     public static EditResult SetText(EffectiveCue cue, string text) =>
         Done(WithOldStart(cue, Preserve(cue, new PatchOp
         {

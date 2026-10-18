@@ -38,9 +38,9 @@ dotnet run --project src/HktReview.App -- path/to/show path/to/video.mp4
 
 - **Open pack** chooses the show folder (`show.json`, the ASS, optional `diarization/speaker_hints.tsv` and `.json`).
 - **Open video** chooses the local LOD file. The transport clock is that file. There is no separate offset.
-- The cue list shows Start, End, Name, raw Text, hint, and confidence on every row. Click a row to seek.
+- The cue list shows Start, End, Name, raw Text, hint, and confidence on every row. Click a row to seek, including the row that is already selected. Click a speech cue's Name cell to open the speaker grid.
 - Speed steps are 0.5×, 0.75×, 1×, 1.25×, 1.5×, and 2×.
-- **Set text**, **Set in**, **Set out**, nudge ±0.10 s / ±0.01 s, **Split at playhead**, **Merge next**, **Delete**, **Insert**, and **Insert note** append to `<show>/review_decisions.jsonl`.
+- **Set text**, **Set in**, **Set out**, nudge the whole cue ±0.10 s / ±0.01 s, and nudge only the start (`Q`/`W`) or only the end (`E`/`R`) by the same steps (Shift is 0.01 s), **Split at playhead**, **Merge next**, **Delete**, **Insert**, and **Insert note** append to `<show>/review_decisions.jsonl`. A boundary nudge that would collapse the cue is refused.
 - **Confirm hint** (`C`), **Fix speaker**, **Unsure**, and **Split speakers** append to `<show>/review/speaker_decisions.jsonl`. Confirm agrees with the hint and is how hint accuracy is measured. Confirm, fix, and split also append the matching subtitle op. `solo clean` (`S`) is only on the speaker log. It defaults on for a single named speaker and off for `All`, `Multiple`, and `Crowd`, which are never enrollment seeds.
 - The picker opens as a grid: `show.json` members, then All, Multiple, Crowd, and Unknown, plus a Guest box. Search filters that order. Arrow keys move, Enter picks, and Esc closes. Kokoha Eguchi and Kokoha Fujino stay separate, as do Yuka Akiyoshi and Yuka Eura. An untouched `Member` line is amber until a speaker decision exists.
 - **Unsure hints** shows only cues whose hint confidence is `unsure`. **Spot-check** shows the same seeded sample of 15 `high` lines for a show. In those queues, confirm, fix, and unsure move to the next line.

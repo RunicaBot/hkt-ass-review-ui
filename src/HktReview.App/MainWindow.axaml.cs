@@ -43,6 +43,11 @@ public partial class MainWindow : Window
             slider.ValueChanged += OnTransportValueChanged;
         }
 
+        if (this.FindControl<DataGrid>("CueGrid") is { } cues)
+        {
+            cues.AddHandler(InputElement.PointerPressedEvent, OnCuePointerPressed, RoutingStrategies.Tunnel);
+        }
+
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _timer.Tick += (_, _) => _viewModel.SyncPlayhead();
         _timer.Start();
@@ -75,6 +80,43 @@ public partial class MainWindow : Window
                 }
             }
         }
+    }
+
+    private void OnCuePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (e.Source is not Visual source)
+        {
+            return;
+        }
+
+        var row = source as DataGridRow ?? source.FindAncestorOfType<DataGridRow>();
+        if (row?.DataContext is CueRow cue)
+        {
+            _viewModel.ActivateRow(cue);
+        }
+    }
+
+    private void OnNameClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: CueRow row })
+        {
+            return;
+        }
+
+        _viewModel.ActivateRow(row);
+        if (row.Cue.Kind != HktReview.Domain.CueKind.Speech)
+        {
+            return;
+        }
+
+        // The speaker row may just have become visible. Place the popup after layout.
+        Dispatcher.UIThread.Post(() => SpeakerMenu.Show(), DispatcherPriority.Background);
+        e.Handled = true;
     }
 
     private void OnActiveRowChanged(object? sender, CueRow? row)
@@ -264,7 +306,30 @@ public partial class MainWindow : Window
                 _viewModel.ToggleSoloClean();
                 e.Handled = true;
                 break;
+            case Key.Q:
+                NudgeKey(_viewModel.NudgeStartBackCoarseCommand, _viewModel.NudgeStartBackFineCommand, e);
+                break;
+            case Key.W:
+                NudgeKey(_viewModel.NudgeStartForwardCoarseCommand, _viewModel.NudgeStartForwardFineCommand, e);
+                break;
+            case Key.E:
+                NudgeKey(_viewModel.NudgeEndBackCoarseCommand, _viewModel.NudgeEndBackFineCommand, e);
+                break;
+            case Key.R:
+                NudgeKey(_viewModel.NudgeEndForwardCoarseCommand, _viewModel.NudgeEndForwardFineCommand, e);
+                break;
         }
+    }
+
+    private static void NudgeKey(RelayCommand coarse, RelayCommand fine, KeyEventArgs e)
+    {
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            return;
+        }
+
+        (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? fine : coarse).Execute(null);
+        e.Handled = true;
     }
 
     private static bool InsideSpeakerPicker(object? source)

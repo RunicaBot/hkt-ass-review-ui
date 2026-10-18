@@ -9,6 +9,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     private readonly string _hardwareOption;
     private double _rate = 1;
     private double? _pendingSeconds;
+    private double? _pausedSeekTarget;
     private bool _seeking;
 
     public LibVlcClock()
@@ -49,6 +50,8 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     public bool IsPlaying => Player?.IsPlaying == true;
 
+    public double? PausedSeekTarget => _pausedSeekTarget;
+
     public double PositionSeconds => Player is null || Player.Time < 0 ? 0 : Player.Time / 1000.0;
 
     public double DurationSeconds => Player is null || Player.Length <= 0 ? 0 : Player.Length / 1000.0;
@@ -71,6 +74,18 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     {
         if (Player is null)
         {
+            return;
+        }
+
+        // A seek while paused updates the picture but leaves the audio output
+        // holding samples from before the seek. Unpausing then plays those,
+        // underruns, and jumps until a later seek flushes the output.
+        // Re-issue that seek in the same turn as the unpause.
+        if (ReadyToSeek() && (_pausedSeekTarget ?? _pendingSeconds) is double target)
+        {
+            _pausedSeekTarget = null;
+            _pendingSeconds = null;
+            Apply(target, resume: true);
             return;
         }
 
@@ -105,15 +120,31 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
+        var resume = Player.IsPlaying;
+        if (!resume)
+        {
+            _pausedSeekTarget = seconds;
+        }
+
+        Apply(seconds, resume);
+    }
+
+    private void Apply(double seconds, bool resume)
+    {
+        if (Player is null)
+        {
+            return;
+        }
+
         _seeking = true;
         try
         {
             // Setting Time while playing seeks asynchronously. The clock keeps
             // running and the picture then stutters forward until another seek
             // lands. Pause, one absolute seek, then resume.
-            var resume = Player.IsPlaying;
             if (resume)
             {
+                _pausedSeekTarget = null;
                 Player.SetPause(true);
             }
 

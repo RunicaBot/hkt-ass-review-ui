@@ -50,6 +50,13 @@ public class ReviewTests
         Assert.Equal("0:00:01.10", folded.DisplayStart);
         Assert.True(folded.WasRetimed);
 
+        var edge = ReviewEditor.NudgeEdge(cue, start: true, -0.10);
+        Assert.Equal("0:00:00.90", edge.Op!.NewStart);
+        Assert.Equal("0:00:03.20", edge.Op.NewEnd);
+        Assert.Equal(PatchOpKind.Retime, edge.Op.Op);
+        Assert.False(ReviewEditor.NudgeEdge(cue, start: true, 5).Ok);
+        Assert.False(ReviewEditor.NudgeEdge(cue, start: false, -5).Ok);
+
         var text = ReviewEditor.SetText(folded, "Hello, everyone.");
         Assert.Equal("0:00:01.00", text.Op!.OldStart);
         Assert.Equal("Default", text.Op.Style);
@@ -550,7 +557,7 @@ public class ReviewTests
     public void ASettledClockIsTrustedAndAScrubSeeksOnce()
     {
         var time = new ManualTime();
-        var clock = new FakeClock { ReportTarget = false, PositionSeconds = 0 };
+        var clock = new FakeClock { ReportTarget = false, PositionSeconds = 0, IsPlaying = true };
         var view = OpenView(clock, time).View;
         view.Selected = view.Rows[0];
         Assert.Equal(1, clock.SeekCount);
@@ -571,6 +578,81 @@ public class ReviewTests
         view.EndScrub();
         Assert.Equal(4.5, clock.Seeks[^1], 3);
         Assert.Equal(3, clock.SeekCount);
+    }
+
+    [Fact]
+    public void PausedSeekIsHeldAndResumeSeeksAgain()
+    {
+        var time = new ManualTime();
+        var clock = new FakeClock { ReportTarget = false, IsPlaying = false, PositionSeconds = 2 };
+        var view = OpenView(clock, time).View;
+        view.Selected = view.Rows[3];
+
+        Assert.Equal(8, clock.PausedSeekTarget);
+        time.Advance(TimeSpan.FromSeconds(2));
+        view.SyncPlayhead();
+        Assert.Equal(8, view.SeekSeconds, 3);
+
+        view.TogglePlay();
+
+        Assert.True(clock.IsPlaying);
+        Assert.Null(clock.PausedSeekTarget);
+        Assert.Equal(2, clock.SeekCount);
+        Assert.Equal(8, clock.Seeks[1], 3);
+        Assert.Equal(8, view.SeekSeconds, 3);
+    }
+
+    [Fact]
+    public void PlayingSeekDoesNotSeekAgainOnResume()
+    {
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 0 };
+        var view = OpenView(clock).View;
+        view.Selected = view.Rows[3];
+        Assert.Null(clock.PausedSeekTarget);
+
+        view.TogglePlay();
+        view.TogglePlay();
+
+        Assert.Equal(1, clock.SeekCount);
+    }
+
+    [Fact]
+    public void ClickingTheSelectedRowSeeksToItsStart()
+    {
+        var time = new ManualTime();
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 11 };
+        var view = OpenView(clock, time).View;
+        var row = view.Rows[3];
+        view.Selected = row;
+        clock.PositionSeconds = 11;
+        time.Advance(TimeSpan.FromMilliseconds(300));
+
+        view.ActivateRow(row);
+
+        Assert.Same(row, view.Selected);
+        Assert.Equal(2, clock.SeekCount);
+        Assert.Equal(8, clock.Seeks[1], 3);
+    }
+
+    [Fact]
+    public void StartNudgeAppendsARetimeAndLeavesTheAssAlone()
+    {
+        var (view, _) = OpenView();
+        var assPath = Path.Combine(view.ShowDirectory!, "sample.en.ass");
+        var before = File.ReadAllBytes(assPath);
+        view.Selected = view.Rows[3];
+        view.NudgeStartBackCoarseCommand.Execute(null);
+        view.NudgeEndForwardFineCommand.Execute(null);
+
+        var patch = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"op\":\"retime\"", patch);
+        Assert.Contains("\"new_start\":\"0:00:07.90\"", patch);
+        Assert.Contains("\"new_end\":\"0:00:10.00\"", patch);
+        Assert.Contains("\"new_start\":\"0:00:07.90\"", patch);
+        var cue = view.Rows.Single(row => row.Cue.Identity == "0:00:08.00").Cue;
+        Assert.Equal("0:00:07.90", cue.DisplayStart);
+        Assert.Equal("0:00:10.01", cue.DisplayEnd);
+        Assert.Equal(before, File.ReadAllBytes(assPath));
     }
 
     [Fact]
@@ -673,7 +755,20 @@ public class ReviewTests
         {
         }
 
-        public void Play() => IsPlaying = true;
+        public double? PausedSeekTarget { get; private set; }
+
+        public void Play()
+        {
+            if (PausedSeekTarget is double target)
+            {
+                PausedSeekTarget = null;
+                IsPlaying = true;
+                Seek(target);
+                return;
+            }
+
+            IsPlaying = true;
+        }
 
         public void Pause() => IsPlaying = false;
 
@@ -681,6 +776,7 @@ public class ReviewTests
         {
             SeekCount++;
             Seeks.Add(seconds);
+            PausedSeekTarget = IsPlaying ? null : seconds;
             if (ReportTarget)
             {
                 PositionSeconds = seconds;

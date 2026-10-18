@@ -20,6 +20,12 @@ public interface IMediaClock
 
     void Seek(double seconds);
 
+    /// <summary>
+    /// The timestamp of a seek issued while paused, until play flushes it.
+    /// LibVLC does not flush audio for a paused seek, so resume must seek again.
+    /// </summary>
+    double? PausedSeekTarget => null;
+
     void SetRate(double rate);
 
     /// <summary>

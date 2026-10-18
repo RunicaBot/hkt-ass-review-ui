@@ -93,6 +93,14 @@ public sealed class MainWindowViewModel : Observable
         NudgeBackFineCommand = new RelayCommand(() => Nudge(-0.01), () => CanTimeEdit);
         NudgeForwardFineCommand = new RelayCommand(() => Nudge(0.01), () => CanTimeEdit);
         NudgeForwardCoarseCommand = new RelayCommand(() => Nudge(0.10), () => CanTimeEdit);
+        NudgeStartBackCoarseCommand = new RelayCommand(() => NudgeEdge(start: true, -0.10), () => HasSelection);
+        NudgeStartForwardCoarseCommand = new RelayCommand(() => NudgeEdge(start: true, 0.10), () => HasSelection);
+        NudgeStartBackFineCommand = new RelayCommand(() => NudgeEdge(start: true, -0.01), () => HasSelection);
+        NudgeStartForwardFineCommand = new RelayCommand(() => NudgeEdge(start: true, 0.01), () => HasSelection);
+        NudgeEndBackCoarseCommand = new RelayCommand(() => NudgeEdge(start: false, -0.10), () => HasSelection);
+        NudgeEndForwardCoarseCommand = new RelayCommand(() => NudgeEdge(start: false, 0.10), () => HasSelection);
+        NudgeEndBackFineCommand = new RelayCommand(() => NudgeEdge(start: false, -0.01), () => HasSelection);
+        NudgeEndForwardFineCommand = new RelayCommand(() => NudgeEdge(start: false, 0.01), () => HasSelection);
         SplitCommand = new RelayCommand(SplitAtPlayhead, () => CanTimeEdit);
         MergeCommand = new RelayCommand(MergeNext, () => HasSelection);
         DeleteCommand = new RelayCommand(DeleteSelected, () => HasSelection);
@@ -141,6 +149,22 @@ public sealed class MainWindowViewModel : Observable
     public RelayCommand NudgeForwardFineCommand { get; }
 
     public RelayCommand NudgeForwardCoarseCommand { get; }
+
+    public RelayCommand NudgeStartBackCoarseCommand { get; }
+
+    public RelayCommand NudgeStartForwardCoarseCommand { get; }
+
+    public RelayCommand NudgeStartBackFineCommand { get; }
+
+    public RelayCommand NudgeStartForwardFineCommand { get; }
+
+    public RelayCommand NudgeEndBackCoarseCommand { get; }
+
+    public RelayCommand NudgeEndForwardCoarseCommand { get; }
+
+    public RelayCommand NudgeEndBackFineCommand { get; }
+
+    public RelayCommand NudgeEndForwardFineCommand { get; }
 
     public RelayCommand SplitCommand { get; }
 
@@ -526,7 +550,17 @@ public sealed class MainWindowViewModel : Observable
         }
         else
         {
+            // Hold the paused-seek timestamp across resume. Play flushes it
+            // with a fresh seek, and the clock may still report the old time
+            // until that seek lands.
+            var held = _clock.PausedSeekTarget;
             _clock.Play();
+            if (held is double target)
+            {
+                _seekTarget = target;
+                _seekIssuedAt = _time.GetTimestamp();
+                ShowPlayhead(target);
+            }
         }
 
         _isPlaying = _clock.IsPlaying;
@@ -595,6 +629,34 @@ public sealed class MainWindowViewModel : Observable
         }
 
         Commit(ReviewEditor.Shift(cue, delta), "retime");
+    }
+
+    private void NudgeEdge(bool start, double delta)
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.NudgeEdge(cue, start, delta), "retime");
+    }
+
+    /// <summary>
+    /// Select the row and seek to its start. A click on the row that is already
+    /// selected still seeks; changing selection is what used to be the only path.
+    /// </summary>
+    public void ActivateRow(CueRow row)
+    {
+        if (!ReferenceEquals(Selected, row))
+        {
+            Selected = row;
+            return;
+        }
+
+        if (_hasVideo)
+        {
+            RequestSeek(row.Cue.DisplayStartSeconds);
+        }
     }
 
     private void SplitAtPlayhead()
@@ -1144,9 +1206,22 @@ public sealed class MainWindowViewModel : Observable
         return _clock.PositionSeconds;
     }
 
-    private bool SeekArrived(double reported, double target) =>
-        Math.Abs(reported - target) <= 0.4
-        || _time.GetElapsedTime(_seekIssuedAt) >= TimeSpan.FromMilliseconds(700);
+    private bool SeekArrived(double reported, double target)
+    {
+        if (Math.Abs(reported - target) <= 0.4)
+        {
+            return true;
+        }
+
+        // While paused, LibVLC keeps reporting the pre-seek time. The settle
+        // timeout would drop the target and the playhead would snap backward.
+        if (!_clock.IsPlaying)
+        {
+            return false;
+        }
+
+        return _time.GetElapsedTime(_seekIssuedAt) >= TimeSpan.FromMilliseconds(700);
+    }
 
     private void RefreshSpeakers()
     {
@@ -1352,6 +1427,14 @@ public sealed class MainWindowViewModel : Observable
         NudgeBackFineCommand.RaiseCanExecuteChanged();
         NudgeForwardFineCommand.RaiseCanExecuteChanged();
         NudgeForwardCoarseCommand.RaiseCanExecuteChanged();
+        NudgeStartBackCoarseCommand.RaiseCanExecuteChanged();
+        NudgeStartForwardCoarseCommand.RaiseCanExecuteChanged();
+        NudgeStartBackFineCommand.RaiseCanExecuteChanged();
+        NudgeStartForwardFineCommand.RaiseCanExecuteChanged();
+        NudgeEndBackCoarseCommand.RaiseCanExecuteChanged();
+        NudgeEndForwardCoarseCommand.RaiseCanExecuteChanged();
+        NudgeEndBackFineCommand.RaiseCanExecuteChanged();
+        NudgeEndForwardFineCommand.RaiseCanExecuteChanged();
         SplitCommand.RaiseCanExecuteChanged();
         MergeCommand.RaiseCanExecuteChanged();
         DeleteCommand.RaiseCanExecuteChanged();
