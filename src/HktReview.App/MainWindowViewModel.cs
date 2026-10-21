@@ -58,7 +58,8 @@ public sealed class MainWindowViewModel : Observable
     private string? _memberWarning;
     private string _editorText = "";
     private string _guestText = "";
-    private string _noteText = "";
+    private string _lineNoteText = "";
+    private string _speakerNoteText = "";
     private string _part2Text = "";
     private string? _selectedSpeaker;
     private string? _part2Speaker;
@@ -121,7 +122,8 @@ public sealed class MainWindowViewModel : Observable
         InsertCommand = new RelayCommand(() => Insert(note: false), () => HasVideo && HasShow);
         InsertNoteCommand = new RelayCommand(() => Insert(note: true), () => HasVideo && HasShow);
         SetTextCommand = new RelayCommand(ApplyText, () => HasSelection);
-        AddNoteCommand = new RelayCommand(AddNote, () => HasSelection);
+        AddLineNoteCommand = new RelayCommand(AddLineNote, () => HasSelection);
+        SaveSpeakerNoteCommand = new RelayCommand(SaveSpeakerNote, () => IsSpeechSelected);
         ConfirmCommand = new RelayCommand(ConfirmHint, () => IsSpeechSelected);
         FixCommand = new RelayCommand(FixSpeaker, () => IsSpeechSelected);
         UnsureCommand = new RelayCommand(MarkUnsure, () => IsSpeechSelected);
@@ -196,7 +198,9 @@ public sealed class MainWindowViewModel : Observable
 
     public RelayCommand SetTextCommand { get; }
 
-    public RelayCommand AddNoteCommand { get; }
+    public RelayCommand AddLineNoteCommand { get; }
+
+    public RelayCommand SaveSpeakerNoteCommand { get; }
 
     public RelayCommand ConfirmCommand { get; }
 
@@ -276,10 +280,16 @@ public sealed class MainWindowViewModel : Observable
         }
     }
 
-    public string NoteText
+    public string LineNoteText
     {
-        get => _noteText;
-        set => Set(ref _noteText, value);
+        get => _lineNoteText;
+        set => Set(ref _lineNoteText, value);
+    }
+
+    public string SpeakerNoteText
+    {
+        get => _speakerNoteText;
+        set => Set(ref _speakerNoteText, value);
     }
 
     public string Part2Text
@@ -386,6 +396,8 @@ public sealed class MainWindowViewModel : Observable
             }
 
             EditorText = value?.Cue.Text ?? "";
+            LineNoteText = "";
+            SpeakerNoteText = "";
             _restoring = true;
             GuestText = "";
             _restoring = false;
@@ -781,7 +793,7 @@ public sealed class MainWindowViewModel : Observable
         var decision = SpeakerDecisions.ForCue(_decisions, source.Identity);
         var reviewed = decision is not null;
         var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
-        _selected.Update(preview, _selected.Hint, reviewed, solo, decision?.TextMismatch == true);
+        _selected.Update(preview, _selected.Hint, reviewed, solo, decision?.TextMismatch == true, decision?.Note);
         SortDisplayedRows();
         Status = $"Preview {preview.DisplayStart}–{preview.DisplayEnd}. Release to write one retime.";
     }
@@ -1133,15 +1145,23 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        var comment = string.IsNullOrWhiteSpace(NoteText) ? "text mismatch" : NoteText.Trim();
+        var comment = string.IsNullOrWhiteSpace(LineNoteText) ? "text mismatch" : LineNoteText.Trim();
         var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
         var next = !(existing?.TextMismatch ?? false);
         if (existing is not null)
         {
-            CommitSpeaker(
-                ReviewEditor.SetTextMismatch(existing, next, next ? comment : null),
-                next ? "text mismatch" : "clear text mismatch",
-                mirrorNote: next ? comment : null);
+            if (!CommitSpeaker(
+                ReviewEditor.SetTextMismatch(existing, next),
+                next ? "text mismatch" : "clear text mismatch"))
+            {
+                return;
+            }
+
+            if (next)
+            {
+                Commit(ReviewEditor.AddNote(cue, comment), "line note");
+            }
+
             return;
         }
 
@@ -1160,52 +1180,67 @@ public sealed class MainWindowViewModel : Observable
         var hint = Selected?.Hint;
         var resolved = string.IsNullOrWhiteSpace(raw) ? null : SpeakerNames.Resolve(_manifest, raw).Speaker;
         var hintSpeaker = hint is null ? null : SpeakerNames.Resolve(_manifest, hint.HintName).Speaker;
+        SpeakerEditResult created;
         if (hint is not null && (resolved is null || resolved == hintSpeaker))
         {
-            CommitSpeaker(
-                ReviewEditor.Confirm(cue, hint, SoloClean, _manifest, textMismatch: true, note: comment),
-                "text mismatch",
-                mirrorNote: comment);
-            return;
+            created = ReviewEditor.Confirm(cue, hint, SoloClean, _manifest, textMismatch: true);
         }
-
-        if (!string.IsNullOrWhiteSpace(raw))
+        else if (!string.IsNullOrWhiteSpace(raw))
         {
-            CommitSpeaker(
-                ReviewEditor.Fix(cue, raw, SoloClean, hint, _manifest, textMismatch: true, guest: choice.Guest, note: comment),
-                "text mismatch",
-                mirrorNote: comment);
+            created = ReviewEditor.Fix(cue, raw, SoloClean, hint, _manifest, textMismatch: true, guest: choice.Guest);
+        }
+        else
+        {
+            Status = "Pick a speaker before flagging a text mismatch.";
             return;
         }
 
-        Status = "Pick a speaker before flagging a text mismatch.";
+        if (!CommitSpeaker(created, "text mismatch"))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.AddNote(cue, comment), "line note");
     }
 
-    private void AddNote()
+    private void AddLineNote()
     {
         if (!TryCue(time: false, out var cue))
         {
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(NoteText))
+        if (string.IsNullOrWhiteSpace(LineNoteText))
         {
-            Status = "Enter the note.";
+            Status = "Enter the line note.";
             return;
         }
 
-        var comment = NoteText.Trim();
+        Commit(ReviewEditor.AddNote(cue, LineNoteText.Trim()), "line note");
+    }
+
+    private void SaveSpeakerNote()
+    {
+        if (!TryCue(time: false, out var cue) || cue.Kind == CueKind.Note)
+        {
+            Status = "Notes do not take a speaker note.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(SpeakerNoteText))
+        {
+            Status = "Enter the speaker note.";
+            return;
+        }
+
         var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
-        if (existing is not null)
+        if (existing is null)
         {
-            CommitSpeaker(
-                ReviewEditor.SetTextMismatch(existing, existing.TextMismatch, comment),
-                "note",
-                mirrorNote: comment);
+            Status = "Save a speaker on this cue before a speaker note.";
             return;
         }
 
-        Commit(ReviewEditor.AddNote(cue, comment), "note");
+        CommitSpeaker(ReviewEditor.SetSpeakerNote(existing, SpeakerNoteText.Trim()), "speaker note");
     }
 
     public void SetQueue(CueQueueMode mode)
@@ -1229,30 +1264,30 @@ public sealed class MainWindowViewModel : Observable
         }
     }
 
-    private void CommitSpeaker(SpeakerEditResult result, string verb, bool advance = false, string? mirrorNote = null)
+    private bool CommitSpeaker(SpeakerEditResult result, string verb, bool advance = false)
     {
         if (!result.Ok || result.Decision is null)
         {
             Status = result.Error ?? "Decision was not written.";
-            return;
+            return false;
         }
 
         if (_showDirectory is null || !_writesEnabled)
         {
             Status = "Open a show folder before editing.";
-            return;
+            return false;
         }
 
         if (_speakerStale)
         {
             Status = _speakerStaleMessage ?? "Refusing to apply speaker decisions against this ASS.";
-            return;
+            return false;
         }
 
-        if ((result.Patch is not null || !string.IsNullOrWhiteSpace(mirrorNote)) && _subtitleStale)
+        if (result.Patch is not null && _subtitleStale)
         {
             Status = _subtitleStaleMessage ?? "Refusing to apply the subtitle patch against this ASS.";
-            return;
+            return false;
         }
 
         var identity = Selected?.Cue.Identity;
@@ -1260,33 +1295,17 @@ public sealed class MainWindowViewModel : Observable
         {
             var export = CurrentExport();
             var decision = result.Decision;
-            if (string.IsNullOrWhiteSpace(decision.Note) && identity is not null)
+            if (string.IsNullOrWhiteSpace(decision.Note)
+                && identity is not null
+                && SpeakerDecisions.ForCue(_decisions, identity)?.Note is { Length: > 0 } kept)
             {
-                var noted = _cues.FirstOrDefault(item => item.Identity == identity);
-                if (!string.IsNullOrWhiteSpace(noted?.Notes))
-                {
-                    var latest = noted.Notes.Split('\n').LastOrDefault(line => !string.IsNullOrWhiteSpace(line))?.Trim();
-                    if (!string.IsNullOrWhiteSpace(latest))
-                    {
-                        decision = decision with { Note = latest };
-                    }
-                }
+                decision = decision with { Note = kept };
             }
 
             _decisionsLog.Append(_showDirectory, decision, export);
             if (result.Patch is not null)
             {
                 _patches.Append(_showDirectory, result.Patch, export);
-            }
-
-            if (!string.IsNullOrWhiteSpace(mirrorNote))
-            {
-                var noteCue = identity is null ? null : _cues.FirstOrDefault(item => item.Identity == identity) ?? Selected?.Cue;
-                var note = noteCue is null ? null : ReviewEditor.AddNote(noteCue, mirrorNote);
-                if (note is { Ok: true, Op: not null })
-                {
-                    _patches.Append(_showDirectory, note.Op, export);
-                }
             }
 
             _ops = _patches.Read(_showDirectory).ToList();
@@ -1303,10 +1322,12 @@ public sealed class MainWindowViewModel : Observable
             Status = (warnings.Count > 0
                 ? string.Join(" ", warnings)
                 : $"Wrote {verb} to {ShowPaths.SpeakerDecisions}.") + cast;
+            return true;
         }
         catch (Exception ex)
         {
             Status = "The decision was not written. " + ex.Message;
+            return false;
         }
     }
 
@@ -1449,12 +1470,12 @@ public sealed class MainWindowViewModel : Observable
             if (pool.TryGetValue(cue.Identity, out var queue) && queue.Count > 0)
             {
                 var row = queue.Dequeue();
-                row.Update(cue, hint, reviewed, solo, mismatch);
+                row.Update(cue, hint, reviewed, solo, mismatch, decision?.Note);
                 next.Add(row);
             }
             else
             {
-                next.Add(new CueRow(cue, hint, reviewed, solo, mismatch));
+                next.Add(new CueRow(cue, hint, reviewed, solo, mismatch, decision?.Note));
             }
         }
 
@@ -1928,10 +1949,13 @@ public sealed class MainWindowViewModel : Observable
         {
             $"{cue.DisplayStart}–{cue.DisplayEnd}  {cue.Style}  Name: {shownName}",
         };
-        if (!string.IsNullOrWhiteSpace(cue.Notes))
-        {
-            lines.Add("Note: " + cue.Notes);
-        }
+        lines.Add(string.IsNullOrWhiteSpace(cue.Notes)
+            ? "Line note → Subtitleist: none"
+            : "Line note → Subtitleist: " + cue.Notes);
+        var speakerNote = SpeakerDecisions.ForCue(_decisions, cue.Identity)?.Note;
+        lines.Add(string.IsNullOrWhiteSpace(speakerNote)
+            ? "Speaker note → Diarizer: none"
+            : "Speaker note → Diarizer: " + speakerNote);
 
         if (cue.Kind == CueKind.Speech && !cue.Guest && !cue.NameMissing && !SpeakerCatalog.InCast(_manifest, cue.Name))
         {
@@ -2148,7 +2172,8 @@ public sealed class MainWindowViewModel : Observable
         InsertCommand.RaiseCanExecuteChanged();
         InsertNoteCommand.RaiseCanExecuteChanged();
         SetTextCommand.RaiseCanExecuteChanged();
-        AddNoteCommand.RaiseCanExecuteChanged();
+        AddLineNoteCommand.RaiseCanExecuteChanged();
+        SaveSpeakerNoteCommand.RaiseCanExecuteChanged();
         ConfirmCommand.RaiseCanExecuteChanged();
         FixCommand.RaiseCanExecuteChanged();
         UnsureCommand.RaiseCanExecuteChanged();

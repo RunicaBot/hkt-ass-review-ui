@@ -16,14 +16,22 @@ public sealed class CueRow : Observable
     private bool _reviewed;
     private bool _soloClean;
     private bool _textMismatch;
+    private string? _speakerNote;
 
-    public CueRow(EffectiveCue cue, SpeakerHint? hint, bool reviewed = false, bool soloClean = false, bool textMismatch = false)
+    public CueRow(
+        EffectiveCue cue,
+        SpeakerHint? hint,
+        bool reviewed = false,
+        bool soloClean = false,
+        bool textMismatch = false,
+        string? speakerNote = null)
     {
         Cue = cue;
         Hint = hint;
         _reviewed = reviewed;
         _soloClean = soloClean;
         _textMismatch = textMismatch;
+        _speakerNote = speakerNote;
     }
 
     public EffectiveCue Cue { get; private set; }
@@ -34,18 +42,26 @@ public sealed class CueRow : Observable
 
     public bool UntouchedMember => !Reviewed && string.Equals(Cue.Name, "Member", StringComparison.Ordinal);
 
-    public void Update(EffectiveCue cue, SpeakerHint? hint, bool reviewed, bool soloClean = false, bool textMismatch = false)
+    public void Update(
+        EffectiveCue cue,
+        SpeakerHint? hint,
+        bool reviewed,
+        bool soloClean = false,
+        bool textMismatch = false,
+        string? speakerNote = null)
     {
         var cueChanged = Cue != cue;
         var hintChanged = Hint != hint;
         var reviewChanged = _reviewed != reviewed;
         var marksChanged = _soloClean != soloClean || _textMismatch != textMismatch;
+        var speakerNoteChanged = _speakerNote != speakerNote;
         Cue = cue;
         Hint = hint;
         _reviewed = reviewed;
         _soloClean = soloClean;
         _textMismatch = textMismatch;
-        if (cueChanged || reviewChanged || marksChanged)
+        _speakerNote = speakerNote;
+        if (cueChanged || reviewChanged || marksChanged || speakerNoteChanged)
         {
             Raise(nameof(Start));
             Raise(nameof(End));
@@ -53,6 +69,10 @@ public sealed class CueRow : Observable
             Raise(nameof(NameBrush));
             Raise(nameof(ReviewMark));
             Raise(nameof(Text));
+            Raise(nameof(HasLineNote));
+            Raise(nameof(LineNoteLabel));
+            Raise(nameof(HasSpeakerNote));
+            Raise(nameof(SpeakerNoteLabel));
         }
 
         if (hintChanged)
@@ -93,6 +113,14 @@ public sealed class CueRow : Observable
     public IBrush NameBrush => Cue.NameMissing || UntouchedMember ? MissingName : NormalName;
 
     public string Text => Cue.Text;
+
+    public bool HasLineNote => !string.IsNullOrWhiteSpace(Cue.Notes);
+
+    public string LineNoteLabel => HasLineNote ? "Line → Subtitleist: " + Cue.Notes : "";
+
+    public bool HasSpeakerNote => !string.IsNullOrWhiteSpace(_speakerNote);
+
+    public string SpeakerNoteLabel => HasSpeakerNote ? "Speaker → Diarizer: " + _speakerNote : "";
 
     public string HintName => Hint?.HintName ?? "";
 

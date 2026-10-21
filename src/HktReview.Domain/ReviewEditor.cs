@@ -466,8 +466,18 @@ public static class ReviewEditor
         return new SpeakerEditResult(existing with { SoloClean = soloClean, At = Stamp() }, null, null);
     }
 
-    public static SpeakerEditResult SetTextMismatch(SpeakerDecision existing, bool mismatch, string? note = null) =>
-        new(existing with { TextMismatch = mismatch, Note = note ?? existing.Note, At = Stamp() }, null, null);
+    public static SpeakerEditResult SetTextMismatch(SpeakerDecision existing, bool mismatch) =>
+        new(existing with { TextMismatch = mismatch, At = Stamp() }, null, null);
+
+    public static SpeakerEditResult SetSpeakerNote(SpeakerDecision existing, string note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            return SpeakerEditResult.Fail("Enter the speaker note.");
+        }
+
+        return new SpeakerEditResult(existing with { Note = note.Trim(), At = Stamp() }, null, null);
+    }
 
     private static SpeakerEditResult Speaker(
         EffectiveCue cue,

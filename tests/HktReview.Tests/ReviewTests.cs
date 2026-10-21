@@ -925,8 +925,10 @@ public class ReviewTests
         Assert.Equal(2, after.Length);
         Assert.Contains("\"action\":\"confirm\"", after[1]);
         Assert.Contains("\"text_mismatch\":true", after[1]);
-        Assert.Contains("\"note\":\"text mismatch\"", after[1]);
+        Assert.DoesNotContain("\"note\":", after[1]);
         Assert.Contains("\"speaker\":\"Kokoha Fujino\"", after[1]);
+        Assert.Contains("Line → Subtitleist: text mismatch", row.LineNoteLabel);
+        Assert.False(row.HasSpeakerNote);
         var notePatch = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
         Assert.Contains("\"op\":\"note\"", notePatch);
         Assert.Contains("\"comment\":\"text mismatch\"", notePatch);
@@ -1022,12 +1024,13 @@ public class ReviewTests
         var (view, _) = OpenView();
         var before = File.ReadAllBytes(Path.Combine(view.ShowDirectory!, "sample.en.ass"));
         view.Selected = view.Rows[0];
-        view.NoteText = "check audio: overlap";
-        view.AddNoteCommand.Execute(null);
+        view.LineNoteText = "check audio: overlap";
+        view.AddLineNoteCommand.Execute(null);
         var noted = view.Rows.Single(row => row.Cue.Identity == "0:00:01.00");
         Assert.Equal("Hello, everyone.", noted.Text);
         Assert.Equal("check audio: overlap", noted.Cue.Notes);
-        Assert.Contains("check audio: overlap", view.Detail);
+        Assert.Contains("Line note → Subtitleist: check audio: overlap", view.Detail);
+        Assert.Contains("Line → Subtitleist: check audio: overlap", noted.LineNoteLabel);
         Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)));
 
         view.GuestText = "Guest:MC";
@@ -1037,7 +1040,7 @@ public class ReviewTests
         Assert.Contains("\"speaker\":\"MC\"", guestLine);
         Assert.Contains("\"guest\":true", guestLine);
         Assert.Contains("\"off_cast\":false", guestLine);
-        Assert.Contains("\"note\":\"check audio: overlap\"", guestLine);
+        Assert.DoesNotContain("\"note\":", guestLine);
         Assert.DoesNotContain("Guest:", guestLine);
         Assert.Equal("MC (guest)", view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").NameText);
         var speakerOp = new SubtitlePatchLog().Read(view.ShowDirectory!).Single(op => op.Op == PatchOpKind.SetSpeaker);
@@ -1152,6 +1155,87 @@ public class ReviewTests
         var read = Assert.Single(new SpeakerDecisionLog().Read(directory));
         Assert.Equal("MC", read.Speaker);
         Assert.True(read.Guest);
+    }
+
+    [Fact]
+    public void LineNoteAndSpeakerNoteStayInTheirOwnFiles()
+    {
+        var (view, _) = OpenView();
+        view.Selected = view.Rows[0];
+        view.SpeakerNoteText = "two voices";
+        view.SaveSpeakerNoteCommand.Execute(null);
+        Assert.Contains("before a speaker note", view.Status);
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)));
+
+        view.ConfirmCommand.Execute(null);
+        view.LineNoteText = "check audio: overlap";
+        view.AddLineNoteCommand.Execute(null);
+        view.SpeakerNoteText = "two voices";
+        view.SaveSpeakerNoteCommand.Execute(null);
+
+        var row = view.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
+        Assert.Contains("Line → Subtitleist: check audio: overlap", row.LineNoteLabel);
+        Assert.Contains("Speaker → Diarizer: two voices", row.SpeakerNoteLabel);
+        Assert.Contains("Line note → Subtitleist: check audio: overlap", view.Detail);
+        Assert.Contains("Speaker note → Diarizer: two voices", view.Detail);
+
+        var subtitle = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"op\":\"note\"", subtitle);
+        Assert.Contains("\"comment\":\"check audio: overlap\"", subtitle);
+        Assert.DoesNotContain("two voices", subtitle);
+        var speaker = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\""));
+        Assert.Contains("\"note\":\"two voices\"", speaker);
+        Assert.Contains("\"text_mismatch\":false", speaker);
+        Assert.DoesNotContain("check audio: overlap", speaker);
+
+        view.LineNoteText = "";
+        view.ToggleTextMismatch();
+        speaker = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\""));
+        Assert.Contains("\"text_mismatch\":true", speaker);
+        Assert.Contains("\"note\":\"two voices\"", speaker);
+        Assert.DoesNotContain("text mismatch", speaker);
+        subtitle = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"comment\":\"text mismatch\"", subtitle);
+        Assert.Contains("Line → Subtitleist:", row.LineNoteLabel);
+        Assert.Contains("text mismatch", row.LineNoteLabel);
+
+        view.ConfirmCommand.Execute(null);
+        speaker = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\""));
+        Assert.Contains("\"note\":\"two voices\"", speaker);
+        Assert.DoesNotContain("check audio", speaker);
+
+        var legacy = CopySample();
+        File.WriteAllText(
+            Path.Combine(legacy, ShowPaths.SubtitlePatch),
+            """
+            {"op":"note","start":"0:00:01.00","cue_id":"0","comment":"check audio: overlap"}
+
+            """);
+        Directory.CreateDirectory(Path.Combine(legacy, "review"));
+        File.WriteAllText(
+            Path.Combine(legacy, ShowPaths.SpeakerDecisions),
+            """
+            {"action":"fix","cue_start":"0:00:01.00","cue_id":"0","speaker":"Kokoha Eguchi","solo_clean":false,"text_mismatch":false,"note":"check audio: overlap"}
+
+            """);
+        var old = new MainWindowViewModel(
+            new FakeClock { PositionSeconds = 1, DurationSeconds = 12 },
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(legacy, "session.json")));
+        old.OpenPack(legacy);
+        var duplicated = old.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
+        Assert.Contains("Line → Subtitleist: check audio: overlap", duplicated.LineNoteLabel);
+        Assert.Contains("Speaker → Diarizer: check audio: overlap", duplicated.SpeakerNoteLabel);
+        old.Selected = duplicated;
+        Assert.Contains("Line note → Subtitleist: check audio: overlap", old.Detail);
+        Assert.Contains("Speaker note → Diarizer: check audio: overlap", old.Detail);
     }
 
     [Fact]
