@@ -29,13 +29,17 @@ public static class VlcLaunchOptions
     [DllImport("libc", SetLastError = true)]
     private static extern int setenv(string name, string value, int overwrite);
 
-    public static string[] Create(string? hardwareDecode) =>
-    [
-        "--no-video-title-show",
-        "--no-sub-autodetect-file",
-        "--quiet",
-        HardwareArgument(hardwareDecode),
-    ];
+    public static string[] Create(string? hardwareDecode, bool trace = false)
+    {
+        var args = new List<string>
+        {
+            "--no-video-title-show",
+            "--no-sub-autodetect-file",
+            trace ? "--verbose=2" : "--quiet",
+            HardwareArgument(hardwareDecode),
+        };
+        return args.ToArray();
+    }
 
     public static string HardwareArgument(string? value)
     {

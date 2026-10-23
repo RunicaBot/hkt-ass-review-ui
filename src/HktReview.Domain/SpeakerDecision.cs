@@ -115,3 +115,25 @@ public sealed record SpeakerPart
     [JsonPropertyName("solo_clean")]
     public bool SoloClean { get; init; }
 }
+
+/// <summary>
+/// History-only line in <c>speaker_decisions.history.jsonl</c>. The canonical
+/// file keeps the decision and omits <c>note</c>.
+/// </summary>
+public sealed record SpeakerNoteDeletion
+{
+    [JsonPropertyName("record")]
+    public string Record { get; init; } = "delete_note";
+
+    [JsonPropertyName("cue_start")]
+    public required string CueStart { get; init; }
+
+    [JsonPropertyName("cue_id")]
+    public string? CueId { get; init; }
+
+    [JsonPropertyName("note")]
+    public string? Note { get; init; }
+
+    [JsonPropertyName("at")]
+    public string? At { get; init; }
+}

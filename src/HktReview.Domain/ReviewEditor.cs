@@ -113,6 +113,25 @@ public static class ReviewEditor
         }));
     }
 
+    public static EditResult DeleteNote(EffectiveCue cue, string comment, int index)
+    {
+        var lines = cue.LineNotes;
+        if (string.IsNullOrWhiteSpace(comment) || index < 0 || index >= lines.Count || lines[index] != comment)
+        {
+            return EditResult.Fail("That line note is no longer on this cue.");
+        }
+
+        return Done(Id(cue, new PatchOp
+        {
+            Op = PatchOpKind.DeleteNote,
+            Start = cue.Identity,
+            OldStart = cue.OldStart,
+            Comment = comment,
+            NoteIndex = index,
+            At = Stamp(),
+        }));
+    }
+
     public static EditResult Delete(EffectiveCue cue) =>
         Done(Id(cue, new PatchOp
         {
@@ -478,6 +497,15 @@ public static class ReviewEditor
 
         return new SpeakerEditResult(existing with { Note = note.Trim(), At = Stamp() }, null, null);
     }
+
+    public static SpeakerNoteDeletion DeleteSpeakerNote(SpeakerDecision existing) =>
+        new()
+        {
+            CueStart = existing.CueStart,
+            CueId = string.IsNullOrEmpty(existing.CueId) ? null : existing.CueId,
+            Note = existing.Note,
+            At = Stamp(),
+        };
 
     private static SpeakerEditResult Speaker(
         EffectiveCue cue,

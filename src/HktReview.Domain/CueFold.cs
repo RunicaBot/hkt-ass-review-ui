@@ -61,6 +61,31 @@ public static class CueFold
                         }
                     });
                     break;
+                case PatchOpKind.DeleteNote:
+                    Mutate(working, spent, op, warnings, cue =>
+                    {
+                        var index = -1;
+                        if (op.NoteIndex is int requested
+                            && requested >= 0
+                            && requested < cue.Notes.Count
+                            && (string.IsNullOrEmpty(op.Comment) || cue.Notes[requested] == op.Comment))
+                        {
+                            index = requested;
+                        }
+                        else if (!string.IsNullOrEmpty(op.Comment))
+                        {
+                            index = cue.Notes.FindLastIndex(note => note == op.Comment);
+                        }
+
+                        if (index < 0)
+                        {
+                            warnings.Add($"delete_note did not match a line note on {op.Start}.");
+                            return;
+                        }
+
+                        cue.Notes.RemoveAt(index);
+                    });
+                    break;
                 case PatchOpKind.Delete:
                     Delete(working, spent, op, warnings);
                     break;
@@ -465,6 +490,7 @@ public static class CueFold
             WasRetimed,
             CueId,
             Guest,
-            string.Join("\n", Notes));
+            string.Join("\n", Notes),
+            Notes.ToArray());
     }
 }

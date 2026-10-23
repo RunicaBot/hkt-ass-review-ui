@@ -9,6 +9,7 @@ internal static class Program
     {
         // Before Avalonia loads EGL, which initializes libva.
         VlcLaunchOptions.QuietNativeLogs();
+        args = PlayerTrace.ConsumeLaunchArgs(args);
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

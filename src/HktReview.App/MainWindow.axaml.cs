@@ -369,6 +369,21 @@ public partial class MainWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Key == Key.Delete && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                _viewModel.DeleteSpeakerNoteCommand.Execute(null);
+            }
+            else
+            {
+                _viewModel.DeleteLineNoteCommand.Execute(null);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
         if (e.Handled || e.Source is TextBox or ComboBox || InsideSpeakerPicker(e.Source))
         {
             return;

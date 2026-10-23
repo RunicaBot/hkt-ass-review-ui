@@ -20,7 +20,10 @@
         </Border>
         <TextBlock Text="{Binding HintStatus}" VerticalAlignment="Center" />
       </StackPanel>
-      <TextBlock Grid.Column="3" Text="{Binding MemberWarning}" VerticalAlignment="Center" Foreground="#F9A825" />
+      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="12">
+        <CheckBox Content="Trace player" IsChecked="{Binding TracePlayer}" VerticalAlignment="Center" ToolTip.Tip="Write review/player_trace.log. Start with --trace-player for LibVLC debug lines." />
+        <TextBlock Text="{Binding MemberWarning}" VerticalAlignment="Center" Foreground="#F9A825" />
+      </StackPanel>
     </Grid>
 
     <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="0,0,0,8">
@@ -146,15 +149,41 @@
         <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
       </WrapPanel>
       <Grid ColumnDefinitions="*,*" Margin="0,0,0,6">
-        <StackPanel Grid.Column="0" Orientation="Horizontal">
-          <TextBlock Text="Line note → Subtitleist" VerticalAlignment="Center" Margin="0,0,6,0" />
-          <TextBox Text="{Binding LineNoteText}" Watermark="check audio: …" Width="240" Margin="0,0,6,0" />
-          <Button Content="Add line note" Command="{Binding AddLineNoteCommand}" />
+        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Line note → Subtitleist" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <TextBox Text="{Binding LineNoteText}" Watermark="check audio: …" Width="240" Margin="0,0,6,0" />
+            <Button Content="{Binding LineNoteButton}" Command="{Binding AddLineNoteCommand}" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding LineNotes}" Margin="0,4,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                  <TextBlock Text="{Binding Text}" VerticalAlignment="Center" MaxWidth="320" TextTrimming="CharacterEllipsis" />
+                  <Button Content="Edit" Command="{Binding EditCommand}" Margin="6,0,0,0" />
+                  <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="4,0,0,0" ToolTip.Tip="Remove this line note (Ctrl+Delete removes the last one)" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal">
-          <TextBlock Text="Speaker note → Diarizer" VerticalAlignment="Center" Margin="12,0,6,0" />
-          <TextBox Text="{Binding SpeakerNoteText}" Watermark="who is speaking" Width="220" Margin="0,0,6,0" />
-          <Button Content="Save speaker note" Command="{Binding SaveSpeakerNoteCommand}" />
+        <StackPanel Grid.Column="1">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Speaker note → Diarizer" VerticalAlignment="Center" Margin="12,0,6,0" />
+            <TextBox Text="{Binding SpeakerNoteText}" Watermark="who is speaking" Width="220" Margin="0,0,6,0" />
+            <Button Content="Save speaker note" Command="{Binding SaveSpeakerNoteCommand}" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding SpeakerNotes}" Margin="12,4,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                  <TextBlock Text="{Binding Text}" VerticalAlignment="Center" MaxWidth="300" TextTrimming="CharacterEllipsis" />
+                  <Button Content="Edit" Command="{Binding EditCommand}" Margin="6,0,0,0" />
+                  <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="4,0,0,0" ToolTip.Tip="Remove the speaker note (Ctrl+Shift+Delete)" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
         </StackPanel>
       </Grid>
       <WrapPanel IsVisible="{Binding IsSpeechSelected}">

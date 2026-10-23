@@ -60,6 +60,8 @@ public sealed class MainWindowViewModel : Observable
     private string _guestText = "";
     private string _lineNoteText = "";
     private string _speakerNoteText = "";
+    private int? _editingLineIndex;
+    private bool _tracePlayer;
     private string _part2Text = "";
     private string? _selectedSpeaker;
     private string? _part2Speaker;
@@ -93,6 +95,7 @@ public sealed class MainWindowViewModel : Observable
         _decisionsLog = decisionsLog;
         _sessions = sessions;
         _time = time ?? TimeProvider.System;
+        _tracePlayer = PlayerTrace.Enabled;
         _status = clock.IsAvailable
             ? "Open a feedback pack and a local LOD video."
             : "Cue list works. Video playback is unavailable: " + clock.Error;
@@ -123,7 +126,9 @@ public sealed class MainWindowViewModel : Observable
         InsertNoteCommand = new RelayCommand(() => Insert(note: true), () => HasVideo && HasShow);
         SetTextCommand = new RelayCommand(ApplyText, () => HasSelection);
         AddLineNoteCommand = new RelayCommand(AddLineNote, () => HasSelection);
+        DeleteLineNoteCommand = new RelayCommand(DeleteArmedLineNote, () => HasSelection);
         SaveSpeakerNoteCommand = new RelayCommand(SaveSpeakerNote, () => IsSpeechSelected);
+        DeleteSpeakerNoteCommand = new RelayCommand(DeleteSpeakerNote, () => IsSpeechSelected);
         ConfirmCommand = new RelayCommand(ConfirmHint, () => IsSpeechSelected);
         FixCommand = new RelayCommand(FixSpeaker, () => IsSpeechSelected);
         UnsureCommand = new RelayCommand(MarkUnsure, () => IsSpeechSelected);
@@ -200,7 +205,15 @@ public sealed class MainWindowViewModel : Observable
 
     public RelayCommand AddLineNoteCommand { get; }
 
+    public RelayCommand DeleteLineNoteCommand { get; }
+
     public RelayCommand SaveSpeakerNoteCommand { get; }
+
+    public RelayCommand DeleteSpeakerNoteCommand { get; }
+
+    public ObservableCollection<SavedNote> LineNotes { get; } = [];
+
+    public ObservableCollection<SavedNote> SpeakerNotes { get; } = [];
 
     public RelayCommand ConfirmCommand { get; }
 
@@ -284,6 +297,39 @@ public sealed class MainWindowViewModel : Observable
     {
         get => _lineNoteText;
         set => Set(ref _lineNoteText, value);
+    }
+
+    public string LineNoteButton => _editingLineIndex is null ? "Add line note" : "Update line note";
+
+    public bool TracePlayer
+    {
+        get => _tracePlayer;
+        set
+        {
+            if (!Set(ref _tracePlayer, value))
+            {
+                return;
+            }
+
+            if (value)
+            {
+                PlayerTrace.Enable();
+                if (_showDirectory is not null)
+                {
+                    PlayerTrace.SetShowDirectory(_showDirectory);
+                }
+
+                PlayerTrace.Write("app", PlayerTrace.VerboseLaunch ? "trace on verbose=1" : "trace on verbose=0");
+                Status = PlayerTrace.VerboseLaunch
+                    ? "Player trace is on. The log is review/player_trace.log in the show folder, and LibVLC debug lines are included."
+                    : "Player trace is on. The log is review/player_trace.log in the show folder. Restart with --trace-player to include LibVLC debug lines.";
+                return;
+            }
+
+            PlayerTrace.Write("app", "trace off");
+            PlayerTrace.Disable();
+            Status = "Player trace is off.";
+        }
     }
 
     public string SpeakerNoteText
@@ -396,8 +442,12 @@ public sealed class MainWindowViewModel : Observable
             }
 
             EditorText = value?.Cue.Text ?? "";
+            _editingLineIndex = null;
             LineNoteText = "";
-            SpeakerNoteText = "";
+            Raise(nameof(LineNoteButton));
+            SpeakerNoteText = value is null
+                ? ""
+                : SpeakerDecisions.ForCue(_decisions, value.Cue.Identity)?.Note ?? "";
             _restoring = true;
             GuestText = "";
             _restoring = false;
@@ -473,6 +523,7 @@ public sealed class MainWindowViewModel : Observable
         }
 
         _showDirectory = Path.GetFullPath(directory);
+        PlayerTrace.SetShowDirectory(_showDirectory);
         NeedsAssPick = false;
         try
         {
@@ -621,6 +672,14 @@ public sealed class MainWindowViewModel : Observable
             && (_queueMode == CueQueueMode.All || (active is not null && VisibleRows.Contains(active))))
         {
             _lastActive = active;
+            if (active is not null)
+            {
+                PlayerTrace.Write(
+                    "app",
+                    FormattableString.Invariant(
+                        $"follow jump cue_id={active.Cue.CueId} start_ms={Milliseconds(active.Cue.DisplayStartSeconds)}"));
+            }
+
             ActiveRowChanged?.Invoke(this, active);
         }
     }
@@ -634,10 +693,12 @@ public sealed class MainWindowViewModel : Observable
 
         if (_clock.IsPlaying)
         {
+            PlayerTrace.Write("app", "pause");
             _clock.Pause();
         }
         else
         {
+            PlayerTrace.Write("app", "play");
             // Hold the paused-seek timestamp across resume. Play flushes it
             // with a fresh seek, and the clock may still report the old time
             // until that seek lands.
@@ -995,18 +1056,18 @@ public sealed class MainWindowViewModel : Observable
         return result with { Decision = result.Decision with { Note = existing.Note } };
     }
 
-    private void Commit(EditResult result, string verb)
+    private bool Commit(EditResult result, string verb)
     {
         if (!result.Ok || result.Op is null)
         {
             Status = result.Error ?? "Edit was not written.";
-            return;
+            return false;
         }
 
         if (_showDirectory is null || !_writesEnabled)
         {
             Status = "Open a show folder before editing.";
-            return;
+            return false;
         }
 
         if (_gestureOpen && !_committingGesture)
@@ -1017,7 +1078,7 @@ public sealed class MainWindowViewModel : Observable
         if (_subtitleStale)
         {
             Status = _subtitleStaleMessage ?? "Refusing to apply the subtitle patch against this ASS.";
-            return;
+            return false;
         }
 
         var identity = Selected?.Cue.Identity;
@@ -1029,10 +1090,12 @@ public sealed class MainWindowViewModel : Observable
             Status = warnings.Count > 0
                 ? string.Join(" ", warnings)
                 : $"Wrote {verb} to {ShowPaths.SubtitlePatch}.";
+            return true;
         }
         catch (Exception ex)
         {
             Status = "Patch was not written. " + ex.Message;
+            return false;
         }
     }
 
@@ -1210,6 +1273,44 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
+        if (_editingLineIndex is int index)
+        {
+            var lines = cue.LineNotes;
+            if ((uint)index >= (uint)lines.Count)
+            {
+                _editingLineIndex = null;
+                Raise(nameof(LineNoteButton));
+                Status = "That line note is no longer on this cue.";
+                return;
+            }
+
+            var previous = lines[index];
+            if (string.IsNullOrWhiteSpace(LineNoteText))
+            {
+                DeleteLineNoteAt(index);
+                return;
+            }
+
+            var next = LineNoteText.Trim();
+            if (next == previous)
+            {
+                Status = "Line note unchanged.";
+                return;
+            }
+
+            if (!Commit(ReviewEditor.DeleteNote(cue, previous, index), "delete line note"))
+            {
+                return;
+            }
+
+            var updated = Selected?.Cue ?? cue;
+            Commit(ReviewEditor.AddNote(updated, next), "line note");
+            _editingLineIndex = null;
+            LineNoteText = "";
+            Raise(nameof(LineNoteButton));
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(LineNoteText))
         {
             Status = "Enter the line note.";
@@ -1217,6 +1318,71 @@ public sealed class MainWindowViewModel : Observable
         }
 
         Commit(ReviewEditor.AddNote(cue, LineNoteText.Trim()), "line note");
+        LineNoteText = "";
+    }
+
+    private void DeleteArmedLineNote()
+    {
+        if (_editingLineIndex is int index)
+        {
+            DeleteLineNoteAt(index);
+            return;
+        }
+
+        var count = Selected?.Cue.LineNotes.Count ?? 0;
+        if (count == 0)
+        {
+            Status = "This cue has no line note.";
+            return;
+        }
+
+        DeleteLineNoteAt(count - 1);
+    }
+
+    private void DeleteLineNoteAt(int index)
+    {
+        if (!TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        var lines = cue.LineNotes;
+        if ((uint)index >= (uint)lines.Count)
+        {
+            Status = "That line note is no longer on this cue.";
+            return;
+        }
+
+        var comment = lines[index];
+        if (!Commit(ReviewEditor.DeleteNote(cue, comment, index), "delete line note"))
+        {
+            return;
+        }
+
+        if (_editingLineIndex == index)
+        {
+            _editingLineIndex = null;
+            LineNoteText = "";
+            Raise(nameof(LineNoteButton));
+        }
+
+        var mismatch = SpeakerDecisions.ForCue(_decisions, cue.Identity)?.TextMismatch == true;
+        Status = mismatch
+            ? "Removed the line note. Text mismatch stays on, and the speaker note was left as it was."
+            : $"Removed the line note from {ShowPaths.SubtitlePatch}.";
+    }
+
+    private void BeginEditLine(int index)
+    {
+        if (Selected is null || (uint)index >= (uint)Selected.Cue.LineNotes.Count)
+        {
+            return;
+        }
+
+        _editingLineIndex = index;
+        LineNoteText = Selected.Cue.LineNotes[index];
+        Raise(nameof(LineNoteButton));
+        Status = "Edit the line note, then update it. Clear the box to remove it.";
     }
 
     private void SaveSpeakerNote()
@@ -1227,12 +1393,6 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(SpeakerNoteText))
-        {
-            Status = "Enter the speaker note.";
-            return;
-        }
-
         var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
         if (existing is null)
         {
@@ -1240,7 +1400,70 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        CommitSpeaker(ReviewEditor.SetSpeakerNote(existing, SpeakerNoteText.Trim()), "speaker note");
+        if (string.IsNullOrWhiteSpace(SpeakerNoteText))
+        {
+            if (string.IsNullOrWhiteSpace(existing.Note))
+            {
+                Status = "Enter the speaker note.";
+                return;
+            }
+
+            DeleteSpeakerNote();
+            return;
+        }
+
+        var note = SpeakerNoteText.Trim();
+        if (note == existing.Note)
+        {
+            Status = "Speaker note unchanged.";
+            return;
+        }
+
+        CommitSpeaker(ReviewEditor.SetSpeakerNote(existing, note), "speaker note");
+    }
+
+    private void DeleteSpeakerNote()
+    {
+        if (!TryCue(time: false, out var cue) || cue.Kind == CueKind.Note)
+        {
+            Status = "Notes do not take a speaker note.";
+            return;
+        }
+
+        if (_showDirectory is null || !_writesEnabled)
+        {
+            Status = "Open a show folder before editing.";
+            return;
+        }
+
+        if (_speakerStale)
+        {
+            Status = _speakerStaleMessage ?? "Refusing to apply speaker decisions against this ASS.";
+            return;
+        }
+
+        var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        if (existing is null || string.IsNullOrWhiteSpace(existing.Note))
+        {
+            Status = "This cue has no speaker note.";
+            return;
+        }
+
+        var identity = cue.Identity;
+        try
+        {
+            _decisionsLog.AppendNoteDeletion(_showDirectory, existing, CurrentExport());
+            _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
+            var warnings = Rebuild(identity);
+            SpeakerNoteText = "";
+            Status = warnings.Count > 0
+                ? string.Join(" ", warnings)
+                : "Removed the speaker note. The line note and text mismatch were left as they were.";
+        }
+        catch (Exception ex)
+        {
+            Status = "The speaker note was not removed. " + ex.Message;
+        }
     }
 
     public void SetQueue(CueQueueMode mode)
@@ -1858,6 +2081,7 @@ public sealed class MainWindowViewModel : Observable
         {
             _seekTarget = seconds;
             _seekIssuedAt = _time.GetTimestamp();
+            PlayerTrace.Write("app", FormattableString.Invariant($"seek target_ms={Milliseconds(seconds)}"));
             ShowPlayhead(seconds);
             _clock.Seek(seconds);
             if (_queuedSeek is double queued)
@@ -1940,6 +2164,7 @@ public sealed class MainWindowViewModel : Observable
         if (Selected is null)
         {
             Detail = "Select a cue.";
+            RefreshSavedNotes();
             return;
         }
 
@@ -1996,7 +2221,43 @@ public sealed class MainWindowViewModel : Observable
         }
 
         Detail = string.Join('\n', lines);
+        RefreshSavedNotes();
     }
+
+    private void RefreshSavedNotes()
+    {
+        var lines = Selected?.Cue.LineNotes ?? [];
+        LineNotes.Clear();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var index = i;
+            LineNotes.Add(new SavedNote(lines[i], () => BeginEditLine(index), () => DeleteLineNoteAt(index)));
+        }
+
+        SpeakerNotes.Clear();
+        if (Selected is { Cue.Kind: CueKind.Speech } row)
+        {
+            var note = SpeakerDecisions.ForCue(_decisions, row.Cue.Identity)?.Note;
+            if (!string.IsNullOrWhiteSpace(note))
+            {
+                SpeakerNotes.Add(new SavedNote(note, BeginEditSpeaker, DeleteSpeakerNote));
+            }
+        }
+    }
+
+    private void BeginEditSpeaker()
+    {
+        if (SpeakerNotes.Count == 0)
+        {
+            return;
+        }
+
+        SpeakerNoteText = SpeakerNotes[0].Text;
+        Status = "Edit the speaker note, then save it. Clear the box and save to remove it.";
+    }
+
+    private static long Milliseconds(double seconds) =>
+        (long)Math.Round(Math.Max(0, seconds) * 1000.0, MidpointRounding.AwayFromZero);
 
     private static string Describe(SpeakerDecision decision)
     {
@@ -2096,6 +2357,7 @@ public sealed class MainWindowViewModel : Observable
         }
 
         _speedIndex = next;
+        PlayerTrace.Write("app", FormattableString.Invariant($"rate {Speeds[next]:0.###}"));
         _clock.SetRate(Speeds[_speedIndex]);
         Raise(nameof(SpeedText));
         PersistSession();
@@ -2173,7 +2435,9 @@ public sealed class MainWindowViewModel : Observable
         InsertNoteCommand.RaiseCanExecuteChanged();
         SetTextCommand.RaiseCanExecuteChanged();
         AddLineNoteCommand.RaiseCanExecuteChanged();
+        DeleteLineNoteCommand.RaiseCanExecuteChanged();
         SaveSpeakerNoteCommand.RaiseCanExecuteChanged();
+        DeleteSpeakerNoteCommand.RaiseCanExecuteChanged();
         ConfirmCommand.RaiseCanExecuteChanged();
         FixCommand.RaiseCanExecuteChanged();
         UnsureCommand.RaiseCanExecuteChanged();

@@ -48,6 +48,10 @@ public sealed record PatchOp
     [JsonPropertyName("comment")]
     public string? Comment { get; init; }
 
+    /// <summary>On <c>delete_note</c>, which line note to remove. Zero is the first note on that cue.</summary>
+    [JsonPropertyName("note_index")]
+    public int? NoteIndex { get; init; }
+
     [JsonPropertyName("name")]
     public string? Name { get; init; }
 
@@ -108,6 +112,9 @@ public enum PatchOpKind
 
     [JsonStringEnumMemberName("note")]
     Note,
+
+    [JsonStringEnumMemberName("delete_note")]
+    DeleteNote,
 }
 
 /// <summary>

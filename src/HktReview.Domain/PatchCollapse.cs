@@ -2,7 +2,8 @@ namespace HktReview.Domain;
 
 /// <summary>
 /// Drops superseded subtitle ops. The last <c>retime</c>, <c>set_text</c>, and
-/// <c>set_speaker</c> for a cue remain. Notes stay. Structural ops stay.
+/// <c>set_speaker</c> for a cue remain. A <c>delete_note</c> removes one kept
+/// <c>note</c> and is itself omitted. Other notes and structural ops stay.
 /// </summary>
 public static class PatchCollapse
 {
@@ -27,16 +28,8 @@ public static class PatchCollapse
             }
         }
 
-        var dropped = new HashSet<int>();
-        var latest = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var index = 0; index < ops.Count; index++)
+        string CueKey(PatchOp op)
         {
-            var op = ops[index];
-            if (op.Op is PatchOpKind.Note or PatchOpKind.Merge or PatchOpKind.Split or PatchOpKind.Insert or PatchOpKind.Delete)
-            {
-                continue;
-            }
-
             var cueKey = op.CueId;
             if (string.IsNullOrEmpty(cueKey)
                 && !ambiguousStarts.Contains(op.Start)
@@ -45,7 +38,72 @@ public static class PatchCollapse
                 cueKey = mapped;
             }
 
-            var key = (string.IsNullOrEmpty(cueKey) ? op.Start : cueKey) + "\n" + op.Op;
+            return string.IsNullOrEmpty(cueKey) ? op.Start : cueKey;
+        }
+
+        var dropped = new HashSet<int>();
+        var latest = new Dictionary<string, int>(StringComparer.Ordinal);
+        var notes = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (var index = 0; index < ops.Count; index++)
+        {
+            var op = ops[index];
+            if (op.Op == PatchOpKind.DeleteNote)
+            {
+                dropped.Add(index);
+                var noteKey = CueKey(op);
+                if (!notes.TryGetValue(noteKey, out var active) || active.Count == 0)
+                {
+                    continue;
+                }
+
+                var remove = -1;
+                if (op.NoteIndex is int requested
+                    && requested >= 0
+                    && requested < active.Count
+                    && (string.IsNullOrEmpty(op.Comment) || ops[active[requested]].Comment == op.Comment))
+                {
+                    remove = requested;
+                }
+                else if (!string.IsNullOrEmpty(op.Comment))
+                {
+                    for (var i = active.Count - 1; i >= 0; i--)
+                    {
+                        if (ops[active[i]].Comment == op.Comment)
+                        {
+                            remove = i;
+                            break;
+                        }
+                    }
+                }
+
+                if (remove >= 0)
+                {
+                    dropped.Add(active[remove]);
+                    active.RemoveAt(remove);
+                }
+
+                continue;
+            }
+
+            if (op.Op == PatchOpKind.Note)
+            {
+                var noteKey = CueKey(op);
+                if (!notes.TryGetValue(noteKey, out var active))
+                {
+                    active = [];
+                    notes[noteKey] = active;
+                }
+
+                active.Add(index);
+                continue;
+            }
+
+            if (op.Op is PatchOpKind.Merge or PatchOpKind.Split or PatchOpKind.Insert or PatchOpKind.Delete)
+            {
+                continue;
+            }
+
+            var key = CueKey(op) + "\n" + op.Op;
             if (latest.TryGetValue(key, out var previous))
             {
                 dropped.Add(previous);

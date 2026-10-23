@@ -54,4 +54,9 @@ public interface ISpeakerDecisionLog
     ExportHeader? ReadHeader(string showDirectory);
 
     void Append(string showDirectory, SpeakerDecision decision, ExportContext? context = null);
+
+    /// <summary>
+    /// Appends a <c>delete_note</c> audit line and rewrites the canonical decision without <c>note</c>.
+    /// </summary>
+    void AppendNoteDeletion(string showDirectory, SpeakerDecision decision, ExportContext? context = null);
 }

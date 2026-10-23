@@ -25,4 +25,7 @@ public static class ShowPaths
 
     /// <summary>Append-only raw speaker log. Not the file Diarizer should join.</summary>
     public const string SpeakerHistory = "review/speaker_decisions.history.jsonl";
+
+    /// <summary>Rotating LibVLC and transport trace. Not an apply file.</summary>
+    public const string PlayerTrace = "review/player_trace.log";
 }

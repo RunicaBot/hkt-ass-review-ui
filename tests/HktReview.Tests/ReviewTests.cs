@@ -1418,6 +1418,147 @@ public class ReviewTests
         Assert.True(plain.FollowPlayback);
     }
 
+    [Fact]
+    public void DeleteNoteDropsOneLineAndKeepsTheOthers()
+    {
+        var cues = new[]
+        {
+            new AssCue(0, "0:00:01.00", "0:00:03.20", "Default", "Member", 0, 0, 0, "", "Hello", CueKind.Speech, "0"),
+        };
+        var folded = CueFold.Apply(cues,
+        [
+            new PatchOp { Op = PatchOpKind.Note, Start = "0:00:01.00", CueId = "0", Comment = "same" },
+            new PatchOp { Op = PatchOpKind.Note, Start = "0:00:01.00", CueId = "0", Comment = "other" },
+            new PatchOp { Op = PatchOpKind.Note, Start = "0:00:01.00", CueId = "0", Comment = "same" },
+            new PatchOp { Op = PatchOpKind.DeleteNote, Start = "0:00:01.00", CueId = "0", Comment = "same", NoteIndex = 0 },
+        ]);
+        Assert.Equal(["other", "same"], folded.Cues[0].LineNotes);
+        Assert.Empty(folded.Warnings);
+
+        var directory = CopySample();
+        var assPath = Path.Combine(directory, "sample.en.ass");
+        var cue = CueFold.Apply(new AssDialogueReader().Read(assPath), []).Cues[0];
+        var log = new SubtitlePatchLog();
+        var context = new ExportContext { ShowId = "sample-show", AssFile = "sample.en.ass" };
+        log.Append(directory, ReviewEditor.AddNote(cue, "same").Op!, context);
+        cue = CueFold.Apply(new AssDialogueReader().Read(assPath), log.Read(directory)).Cues[0];
+        log.Append(directory, ReviewEditor.AddNote(cue, "other").Op!, context);
+        cue = CueFold.Apply(new AssDialogueReader().Read(assPath), log.Read(directory)).Cues[0];
+        log.Append(directory, ReviewEditor.AddNote(cue, "same").Op!, context);
+        cue = CueFold.Apply(new AssDialogueReader().Read(assPath), log.Read(directory)).Cues[0];
+        log.Append(directory, ReviewEditor.DeleteNote(cue, "same", 0).Op!, context);
+
+        var canonical = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch));
+        Assert.DoesNotContain("delete_note", canonical);
+        Assert.Equal(["other", "same"], log.Read(directory).Where(op => op.Op == PatchOpKind.Note).Select(op => op.Comment));
+        var history = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitleHistory));
+        Assert.Contains("\"op\":\"delete_note\"", history);
+        Assert.Contains("\"comment\":\"same\"", history);
+        Assert.Contains("\"note_index\":0", history);
+    }
+
+    [Fact]
+    public void DeletingALineNoteOrSpeakerNoteLeavesTheOtherAndTheMismatchFlag()
+    {
+        var (view, _) = OpenView();
+        view.Selected = view.Rows[0];
+        view.ConfirmCommand.Execute(null);
+        view.LineNoteText = "check audio: overlap";
+        view.AddLineNoteCommand.Execute(null);
+        view.SpeakerNoteText = "two voices";
+        view.SaveSpeakerNoteCommand.Execute(null);
+        view.LineNoteText = "";
+        view.ToggleTextMismatch();
+
+        var row = view.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
+        Assert.Equal("✓≠", row.ReviewMark);
+        Assert.Contains("text mismatch", row.LineNoteLabel);
+        var mismatch = view.LineNotes.Single(note => note.Text == "text mismatch");
+        mismatch.DeleteCommand.Execute(null);
+
+        Assert.Equal("Removed the line note. Text mismatch stays on, and the speaker note was left as it was.", view.Status);
+        Assert.Equal("✓≠", row.ReviewMark);
+        Assert.Contains("check audio: overlap", row.LineNoteLabel);
+        Assert.DoesNotContain("text mismatch", row.LineNoteLabel);
+        Assert.Contains("Speaker → Diarizer: two voices", row.SpeakerNoteLabel);
+        var subtitle = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"comment\":\"check audio: overlap\"", subtitle);
+        Assert.DoesNotContain("text mismatch", subtitle);
+        Assert.DoesNotContain("delete_note", subtitle);
+        var subtitleHistory = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory));
+        Assert.Contains("\"op\":\"delete_note\"", subtitleHistory);
+        Assert.Contains("\"comment\":\"text mismatch\"", subtitleHistory);
+        var speaker = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\""));
+        Assert.Contains("\"note\":\"two voices\"", speaker);
+        Assert.Contains("\"text_mismatch\":true", speaker);
+        Assert.DoesNotContain("delete_note", File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerHistory)));
+
+        view.LineNotes.Single(note => note.Text == "check audio: overlap").EditCommand.Execute(null);
+        Assert.Equal("Update line note", view.LineNoteButton);
+        view.LineNoteText = "check audio: fixed";
+        view.AddLineNoteCommand.Execute(null);
+        subtitle = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"comment\":\"check audio: fixed\"", subtitle);
+        Assert.DoesNotContain("overlap", subtitle);
+        Assert.Contains("check audio: fixed", row.LineNoteLabel);
+
+        view.SpeakerNotes.Single().DeleteCommand.Execute(null);
+        Assert.Contains("Removed the speaker note", view.Status);
+        Assert.Equal("✓≠", row.ReviewMark);
+        Assert.False(row.HasSpeakerNote);
+        Assert.Contains("check audio: fixed", row.LineNoteLabel);
+        speaker = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"action\""));
+        Assert.DoesNotContain("\"note\":", speaker);
+        Assert.Contains("\"text_mismatch\":true", speaker);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", speaker);
+        var speakerHistory = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerHistory));
+        Assert.Contains("\"record\":\"delete_note\"", speakerHistory);
+        Assert.Contains("\"note\":\"two voices\"", speakerHistory);
+        Assert.Contains("\"cue_start\":\"0:00:01.00\"", speakerHistory);
+
+        view.ConfirmCommand.Execute(null);
+        speaker = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"cue_start\":\"0:00:01.00\"", StringComparison.Ordinal) && line.Contains("\"action\""));
+        Assert.DoesNotContain("\"note\":", speaker);
+        subtitle = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch));
+        Assert.Contains("\"comment\":\"check audio: fixed\"", subtitle);
+    }
+
+    [Fact]
+    public void PlayerTraceRotatesAndStaysOnSoftwareDecode()
+    {
+        var kept = PlayerTrace.Strip(["show", "--trace-player", "video.mp4"]);
+        Assert.Equal(["show", "video.mp4"], kept);
+        Assert.True(PlayerTrace.Requested(["--trace-player"], environment: null));
+        Assert.True(PlayerTrace.Requested([], environment: "1"));
+        Assert.True(PlayerTrace.Requested(["--trace-player"], environment: "0"));
+        Assert.False(PlayerTrace.Requested(["--trace-player=0"], environment: "1"));
+        Assert.False(PlayerTrace.Requested([], environment: null));
+
+        var traced = VlcLaunchOptions.Create(null, trace: true);
+        Assert.Contains("--avcodec-hw=none", traced);
+        Assert.Contains("--verbose=2", traced);
+        Assert.DoesNotContain("--quiet", traced);
+        var hardware = VlcLaunchOptions.Create("vaapi", trace: true);
+        Assert.Contains("--avcodec-hw=vaapi", hardware);
+        Assert.Contains("--verbose=2", hardware);
+
+        var directory = Path.Combine(Path.GetTempPath(), "hkt-trace-" + Guid.NewGuid().ToString("N"));
+        var log = new PlayerTraceLog(mirrorConsole: false, maxBytes: 200);
+        log.Write("app", "before-open");
+        log.SetDirectory(directory);
+        log.Write("app", new string('a', 80));
+        log.Write("vlc", new string('b', 80));
+        var current = File.ReadAllText(Path.Combine(directory, ShowPaths.PlayerTrace));
+        var previous = File.ReadAllText(Path.Combine(directory, "review", "player_trace.1.log"));
+        Assert.Contains("before-open", previous);
+        Assert.Contains(new string('a', 80), previous);
+        Assert.Contains(new string('b', 80), current);
+        Assert.DoesNotContain(new string('b', 80), previous);
+    }
+
     private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null)
     {
         var directory = CopySample();
