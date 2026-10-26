@@ -699,9 +699,9 @@ public sealed class MainWindowViewModel : Observable
         else
         {
             PlayerTrace.Write("app", "play");
-            // Hold the paused-seek timestamp across resume. Play flushes it
-            // with a fresh seek, and the clock may still report the old time
-            // until that seek lands.
+            // LibVLC keeps reporting the pre-seek time while paused. Hold the
+            // playhead on the seek we already applied. Play unpauses without
+            // seeking again when that seek landed.
             var held = _clock.PausedSeekTarget;
             _clock.Play();
             if (held is double target)

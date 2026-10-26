@@ -610,7 +610,7 @@ public class ReviewTests
     }
 
     [Fact]
-    public void PausedSeekIsHeldAndResumeSeeksAgain()
+    public void PausedSeekThatLandedDoesNotSeekAgainOnResume()
     {
         var time = new ManualTime();
         var clock = new FakeClock { ReportTarget = false, IsPlaying = false, PositionSeconds = 2 };
@@ -621,14 +621,40 @@ public class ReviewTests
         time.Advance(TimeSpan.FromSeconds(2));
         view.SyncPlayhead();
         Assert.Equal(8, view.SeekSeconds, 3);
+        Assert.Equal(2, clock.PositionSeconds, 3);
 
         view.TogglePlay();
 
         Assert.True(clock.IsPlaying);
         Assert.Null(clock.PausedSeekTarget);
+        Assert.Equal(1, clock.SeekCount);
+        Assert.Equal(8, view.SeekSeconds, 3);
+    }
+
+    [Fact]
+    public void PausedSeekThatNeverLandedIsAppliedOnResume()
+    {
+        var clock = new FakeClock { ReportTarget = false, IsPlaying = false, PositionSeconds = 2 };
+        var view = OpenView(clock).View;
+        view.Selected = view.Rows[3];
+        Assert.Equal(1, clock.SeekCount);
+        clock.ForgetAppliedSeek();
+
+        view.TogglePlay();
+
+        Assert.True(clock.IsPlaying);
         Assert.Equal(2, clock.SeekCount);
         Assert.Equal(8, clock.Seeks[1], 3);
-        Assert.Equal(8, view.SeekSeconds, 3);
+    }
+
+    [Fact]
+    public void ResumeSeekSkipsWhenTheSameTargetWasAlreadyApplied()
+    {
+        Assert.True(ResumeSeek.AlreadyThere(lastAppliedMs: 907350, reportedMs: 12000, targetMs: 907350));
+        Assert.True(ResumeSeek.AlreadyThere(lastAppliedMs: null, reportedMs: 907200, targetMs: 907350));
+        Assert.False(ResumeSeek.AlreadyThere(lastAppliedMs: null, reportedMs: 12000, targetMs: 907350));
+        Assert.False(ResumeSeek.AlreadyThere(lastAppliedMs: 1000, reportedMs: 12000, targetMs: 907350));
+        Assert.False(ResumeSeek.AlreadyThere(lastAppliedMs: null, reportedMs: -1, targetMs: 907350));
     }
 
     [Fact]
@@ -691,8 +717,11 @@ public class ReviewTests
     [Fact]
     public void SoftwareDecodingIsTheDefaultAndCanBeTurnedBackOn()
     {
-        Assert.Contains("--avcodec-hw=none", VlcLaunchOptions.Create(null));
-        Assert.Contains("--quiet", VlcLaunchOptions.Create(null));
+        var defaults = VlcLaunchOptions.Create(null);
+        Assert.Contains("--avcodec-hw=none", defaults);
+        Assert.Contains("--quiet", defaults);
+        Assert.DoesNotContain("--no-audio", defaults);
+        Assert.DoesNotContain(defaults, arg => arg.StartsWith("--aout", StringComparison.Ordinal));
         Assert.Equal("--avcodec-hw=none", VlcLaunchOptions.HardwareArgument("0"));
         Assert.Equal("--avcodec-hw=none", VlcLaunchOptions.HardwareArgument("nope"));
         Assert.Equal("--avcodec-hw=any", VlcLaunchOptions.HardwareArgument("any"));
@@ -1545,6 +1574,40 @@ public class ReviewTests
         Assert.Contains("--avcodec-hw=vaapi", hardware);
         Assert.Contains("--verbose=2", hardware);
 
+        var silent = VlcLaunchOptions.Create(null, audioOutput: "none", audioDevice: "ignored");
+        Assert.Contains("--no-audio", silent);
+        Assert.Contains("--avcodec-hw=none", silent);
+        Assert.DoesNotContain(silent, arg => arg.Contains("audio-device", StringComparison.Ordinal));
+
+        var alsa = VlcLaunchOptions.Create(null, audioOutput: "alsa", audioDevice: "hw:0,0");
+        Assert.Contains("--aout=alsa", alsa);
+        Assert.Contains("--alsa-audio-device=hw:0,0", alsa);
+        Assert.Contains("--avcodec-hw=none", alsa);
+
+        var launch = VlcLaunchOptions.Resolve(
+            ["show", "--aout", "pulse", "--audio-device=easyeffects_sink", "--vlc-arg=--input-fast-seek", "--vlc-arg=--file-caching=3000"],
+            hardwareEnv: null,
+            audioOutputEnv: "alsa",
+            audioDeviceEnv: "hw:1,0",
+            extraArgsEnv: "--audio-desync=50");
+        var args = VlcLaunchOptions.Create(launch.Hardware, trace: true, launch.AudioOutput, launch.AudioDevice, launch.ExtraArgs);
+        Assert.Contains("--verbose=2", args);
+        Assert.Contains("--avcodec-hw=none", args);
+        Assert.Contains("--aout=pulse", args);
+        Assert.Contains("--pulse-audio-device=easyeffects_sink", args);
+        Assert.Equal("--audio-desync=50", args[^3]);
+        Assert.Equal("--input-fast-seek", args[^2]);
+        Assert.Equal("--file-caching=3000", args[^1]);
+        Assert.Equal("vlc-args " + string.Join(' ', args), VlcLaunchOptions.LastArgLine);
+        Assert.Equal(["--pulse-audio-device=Easy Effects"], VlcLaunchOptions.SplitArgs("--pulse-audio-device=\"Easy Effects\""));
+
+        var late = new AudioLateCounter();
+        Assert.Equal(0, late.Observe("playback too late (60000 us): up-sampling"));
+        Assert.Equal(1, late.Observe("playback way too late (197438 us): flushing buffers"));
+        Assert.Equal(2, late.Observe("main: flushing buffers"));
+        Assert.Equal(0, late.Observe("vlcpulse: write index corrupt"));
+        Assert.Equal(2, late.Count);
+
         var directory = Path.Combine(Path.GetTempPath(), "hkt-trace-" + Guid.NewGuid().ToString("N"));
         var log = new PlayerTraceLog(mirrorConsole: false, maxBytes: 200);
         log.Write("app", "before-open");
@@ -1649,13 +1712,24 @@ public class ReviewTests
 
         public double? PausedSeekTarget { get; private set; }
 
+        private long? _lastAppliedMs;
+
+        public void ForgetAppliedSeek() => _lastAppliedMs = null;
+
         public void Play()
         {
             if (PausedSeekTarget is double target)
             {
+                var targetMs = ResumeSeek.Milliseconds(target);
+                var reported = ResumeSeek.Milliseconds(PositionSeconds);
+                var skip = ResumeSeek.AlreadyThere(_lastAppliedMs, reported, targetMs);
                 PausedSeekTarget = null;
                 IsPlaying = true;
-                Seek(target);
+                if (!skip)
+                {
+                    Seek(target);
+                }
+
                 return;
             }
 
@@ -1668,6 +1742,7 @@ public class ReviewTests
         {
             SeekCount++;
             Seeks.Add(seconds);
+            _lastAppliedMs = ResumeSeek.Milliseconds(seconds);
             PausedSeekTarget = IsPlaying ? null : seconds;
             if (ReportTarget)
             {

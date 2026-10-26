@@ -207,6 +207,11 @@ public static class PlayerTrace
             {
                 _log.SetDirectory(_directory);
             }
+
+            if (VlcLaunchOptions.LastArgLine is { Length: > 0 } args)
+            {
+                _log.Write("app", args);
+            }
         }
     }
 

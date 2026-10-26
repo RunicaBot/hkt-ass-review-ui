@@ -27,7 +27,28 @@ dotnet run --project src/HktReview.App -- --trace-player
 HKT_TRACE_PLAYER=1 dotnet run --project src/HktReview.App
 ```
 
-`--trace-player=0` or `HKT_TRACE_PLAYER=0` leaves it off. The **Trace player** checkbox writes the same file for the rest of the session (seeks, rate, play/pause, follow jumps, and LibVLC player events). Native LibVLC debug lines are included only when the process was started with the flag or the environment variable, because that verbosity is a launch option. Software decoding stays on. The file rotates at 2 MB and keeps two older files.
+`--trace-player=0` or `HKT_TRACE_PLAYER=0` leaves it off. The **Trace player** checkbox writes the same file for the rest of the session (seeks, rate, play/pause, follow jumps, and LibVLC player events). Native LibVLC debug lines are included only when the process was started with the flag or the environment variable, because that verbosity is a launch option. Software decoding stays on. The file rotates at 2 MB and keeps two older files. The first trace line is `vlc-args` plus the exact LibVLC arguments. Each `way too late` or `flushing buffers` warning adds an `audio late #N` line, and closing the window adds `audio late summary count=N`.
+
+Unpausing after a paused seek does not seek again when that seek already landed. The playhead stays on the target and LibVLC is only told to play.
+
+Audio output can be switched without rebuilding. `none` (also `off` or `no`) passes `--no-audio`, which is a video-only run for checking whether the stutter is the audio path. A device name is sent to the selected output. With no output set, the device is a Pulse device (`--pulse-audio-device`). Extra LibVLC options are appended as-is, after the built-in arguments, so `--avcodec-hw=none` stays unless one of those extras replaces it.
+
+```bash
+# Video only. The trace should have no Pulse "way too late" / "flushing buffers" lines.
+HKT_REVIEW_AOUT=none dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
+
+# ALSA instead of Pulse / EasyEffects.
+HKT_REVIEW_AOUT=alsa HKT_REVIEW_AUDIO_DEVICE=hw:0,0 dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
+
+# The same switches as flags. Flags win over the environment variables.
+dotnet run --project src/HktReview.App -- --trace-player --aout=pulse --audio-device=alsa_output.pci-0000_00_1f.3.analog-stereo path/to/show path/to/video.mp4
+
+# Optional LibVLC tunables: fast seek, a larger file cache, audio delay.
+HKT_REVIEW_VLC_ARGS="--input-fast-seek --file-caching=3000 --audio-desync=0" dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
+dotnet run --project src/HktReview.App -- --trace-player --vlc-arg=--input-fast-seek --vlc-arg=--file-caching=3000 path/to/show path/to/video.mp4
+```
+
+`--aout` and `--audio-device` also accept a following separate token (`--aout alsa`). Repeat `--vlc-arg` once per option. Quote an environment value that contains spaces.
 
 From this directory:
 

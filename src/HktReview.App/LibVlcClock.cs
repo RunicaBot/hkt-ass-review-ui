@@ -11,7 +11,10 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     private double _rate = 1;
     private double? _pendingSeconds;
     private double? _pausedSeekTarget;
+    private long? _lastAppliedMs;
     private bool _seeking;
+    private readonly AudioLateCounter _audioLate = new();
+    private int _audioSummaryWritten;
     private long _lastMediaTime = -1;
     private float _lastPosition;
     private long _lastClockLogAt;
@@ -33,7 +36,21 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
             VlcLaunchOptions.QuietNativeLogs();
             Core.Initialize();
-            _libvlc = new LibVLC(VlcLaunchOptions.Create(hardware, PlayerTrace.VerboseLaunch));
+            var launch = VlcLaunchOptions.Resolve(
+                Environment.GetCommandLineArgs(),
+                hardware,
+                Environment.GetEnvironmentVariable(VlcLaunchOptions.AudioOutputVariable),
+                Environment.GetEnvironmentVariable(VlcLaunchOptions.AudioDeviceVariable),
+                Environment.GetEnvironmentVariable(VlcLaunchOptions.ExtraArgsVariable));
+            var vlcArgs = VlcLaunchOptions.Create(
+                launch.Hardware,
+                PlayerTrace.VerboseLaunch,
+                launch.AudioOutput,
+                launch.AudioDevice,
+                launch.ExtraArgs);
+            PlayerTrace.Write("app", VlcLaunchOptions.LastArgLine ?? "vlc-args");
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            _libvlc = new LibVLC(vlcArgs);
             _libvlc.Log += OnLibVlcLog;
             Player = new MediaPlayer(_libvlc)
             {
@@ -96,15 +113,42 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
-        // A seek while paused updates the picture but leaves the audio output
-        // holding samples from before the seek. Unpausing then plays those,
-        // underruns, and jumps until a later seek flushes the output.
-        // Re-issue that seek in the same turn as the unpause.
+        // The paused seek already moved the demuxer. Seeking to that same
+        // timestamp again on unpause starts another preroll. Unpause only.
+        // A seek that never landed is still applied here.
         if (ReadyToSeek() && (_pausedSeekTarget ?? _pendingSeconds) is double target)
         {
+            var targetMs = ResumeSeek.Milliseconds(target);
+            var reported = Player.Time < 0 ? -1 : Player.Time;
+            if (ResumeSeek.AlreadyThere(_lastAppliedMs, reported, targetMs))
+            {
+                _pausedSeekTarget = null;
+                if (_pendingSeconds is double pending && ResumeSeek.Milliseconds(pending) != targetMs)
+                {
+                    _pendingSeconds = null;
+                    Apply(pending, resume: true);
+                    return;
+                }
+
+                _pendingSeconds = null;
+                PlayerTrace.Write("player", FormattableString.Invariant($"resume target_ms={targetMs} skip-seek"));
+                Unpause();
+                return;
+            }
+
             _pausedSeekTarget = null;
             _pendingSeconds = null;
             Apply(target, resume: true);
+            return;
+        }
+
+        Unpause();
+    }
+
+    private void Unpause()
+    {
+        if (Player is null)
+        {
             return;
         }
 
@@ -177,6 +221,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             }
 
             Player.SeekTo(TimeSpan.FromMilliseconds(target));
+            _lastAppliedMs = target;
             Player.SetRate((float)_rate);
             if (resume)
             {
@@ -202,8 +247,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     private bool ReadyToSeek() => Player is { IsSeekable: true, Length: > 0 };
 
-    private static long Milliseconds(double seconds) =>
-        (long)Math.Round(Math.Max(0, seconds) * 1000.0, MidpointRounding.AwayFromZero);
+    private static long Milliseconds(double seconds) => ResumeSeek.Milliseconds(seconds);
 
     public void SetRate(double rate)
     {
@@ -214,6 +258,8 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     public void Dispose()
     {
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        WriteAudioLateSummary();
         if (_libvlc is not null)
         {
             _libvlc.Log -= OnLibVlcLog;
@@ -245,7 +291,25 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
-        PlayerTrace.Write("libvlc", $"{e.Level} {e.Module}: {e.Message}");
+        var message = e.Message ?? "";
+        PlayerTrace.Write("libvlc", $"{e.Level} {e.Module}: {message}");
+        var count = _audioLate.Observe(message);
+        if (count > 0)
+        {
+            PlayerTrace.Write("app", FormattableString.Invariant($"audio late #{count} {message.Replace('\n', ' ')}"));
+        }
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e) => WriteAudioLateSummary();
+
+    private void WriteAudioLateSummary()
+    {
+        if (Interlocked.Exchange(ref _audioSummaryWritten, 1) == 1)
+        {
+            return;
+        }
+
+        PlayerTrace.Write("app", FormattableString.Invariant($"audio late summary count={_audioLate.Count}"));
     }
 
     private void OnPlaying(object? sender, EventArgs e) => PlayerTrace.Write("vlc", "playing");
