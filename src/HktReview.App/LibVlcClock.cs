@@ -20,11 +20,21 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     private long _lastClockLogAt;
     private long _lastLoggedMediaTime = long.MinValue;
     private float _lastBufferLogged = -100;
+    private readonly bool _warmupEnabled;
+    private readonly PlaybackWarmup _warmup = new();
+    private readonly object _warmupGate = new();
+    private Timer? _warmupTimer;
+    private int _warmupGen;
+    private int _finishedGen = -1;
+    private int _disposed;
 
     public LibVlcClock()
     {
         var hardware = Environment.GetEnvironmentVariable(VlcLaunchOptions.HardwareDecodeVariable);
         _hardwareOption = VlcLaunchOptions.HardwareArgument(hardware);
+        _warmupEnabled = !PlaybackWarmup.IsDisabled(
+            Environment.GetCommandLineArgs(),
+            Environment.GetEnvironmentVariable(PlaybackWarmup.Variable));
         try
         {
             var plugins = "/usr/lib/x86_64-linux-gnu/vlc/plugins";
@@ -82,7 +92,23 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     public string? Error { get; }
 
-    public bool IsPlaying => Player?.IsPlaying == true;
+    public bool IsPlaying
+    {
+        get
+        {
+            if (Player?.IsPlaying != true)
+            {
+                return false;
+            }
+
+            // Video is already running, muted, during the open hold. Report
+            // not-playing so Play still starts the sound immediately.
+            lock (_warmupGate)
+            {
+                return !_warmup.Active;
+            }
+        }
+    }
 
     public double? PausedSeekTarget => _pausedSeekTarget;
 
@@ -97,12 +123,44 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
+        var generation = Interlocked.Increment(ref _warmupGen);
+        _warmupTimer?.Dispose();
+        _warmupTimer = null;
+        _pausedSeekTarget = null;
+        _pendingSeconds = null;
+        _lastAppliedMs = null;
         _media?.Dispose();
         _media = new Media(_libvlc, path, FromType.FromPath);
         _media.AddOption(":" + _hardwareOption.TrimStart('-'));
         PlayerTrace.Write("player", "open " + path);
+        if (!_warmupEnabled)
+        {
+            lock (_warmupGate)
+            {
+                _warmup.Finish();
+            }
+
+            Player.Mute = false;
+            Player.Play(_media);
+            Player.SetRate((float)_rate);
+            return;
+        }
+
+        // Muting, not pausing. A pause here makes libmp4 seek on resume
+        // (about a second of preroll) and the playhead jumps. The picture
+        // runs; audio is unmuted after the first frame and a full buffer
+        // have settled. A later seek is not held.
+        lock (_warmupGate)
+        {
+            _warmup.Begin(Environment.TickCount64);
+        }
+
+        Player.Mute = true;
+        PlayerTrace.Write("app", FormattableString.Invariant($"warmup start settle_ms={PlaybackWarmup.SettleMs}"));
         Player.Play(_media);
         Player.SetRate((float)_rate);
+        var captured = generation;
+        _warmupTimer = new Timer(_ => OnWarmupTick(captured), null, 50, 50);
     }
 
     public void Play()
@@ -111,6 +169,19 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
         if (Player is null)
         {
             return;
+        }
+
+        var generation = Volatile.Read(ref _warmupGen);
+        PlaybackWarmup.Decision decision;
+        lock (_warmupGate)
+        {
+            decision = _warmup.PlayNow();
+        }
+
+        if (decision.Step == WarmupStep.Release)
+        {
+            // The press is not queued behind the settle. Unmute now.
+            FinishWarmup(generation, decision.Reason);
         }
 
         // The paused seek already moved the demuxer. Seeking to that same
@@ -161,6 +232,19 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     public void Pause()
     {
         PlayerTrace.Write("player", "pause");
+        var generation = Volatile.Read(ref _warmupGen);
+        PlaybackWarmup.Decision decision;
+        lock (_warmupGate)
+        {
+            decision = _warmup.Cancel();
+        }
+
+        if (decision.Step == WarmupStep.Release)
+        {
+            FinishWarmup(generation, decision.Reason);
+            return;
+        }
+
         Player?.SetPause(true);
     }
 
@@ -190,7 +274,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
-        var resume = Player.IsPlaying;
+        var resume = Player.IsPlaying == true;
         if (!resume)
         {
             _pausedSeekTarget = seconds;
@@ -258,6 +342,9 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     public void Dispose()
     {
+        Interlocked.Exchange(ref _disposed, 1);
+        Interlocked.Increment(ref _warmupGen);
+        _warmupTimer?.Dispose();
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         WriteAudioLateSummary();
         if (_libvlc is not null)
@@ -322,6 +409,11 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     private void OnBuffering(object? sender, MediaPlayerBufferingEventArgs e)
     {
+        lock (_warmupGate)
+        {
+            _warmup.ObserveBuffer(e.Cache, Environment.TickCount64);
+        }
+
         if (!PlayerTrace.Enabled)
         {
             return;
@@ -352,8 +444,18 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     private void OnSeekableChanged(object? sender, MediaPlayerSeekableChangedEventArgs e) =>
         PlayerTrace.Write("vlc", "seekable " + e.Seekable);
 
-    private void OnVout(object? sender, MediaPlayerVoutEventArgs e) =>
+    private void OnVout(object? sender, MediaPlayerVoutEventArgs e)
+    {
+        if (e.Count > 0)
+        {
+            lock (_warmupGate)
+            {
+                _warmup.ObserveFrame(Environment.TickCount64);
+            }
+        }
+
         PlayerTrace.Write("vlc", "vout " + e.Count);
+    }
 
     private void OnLengthChanged(object? sender, MediaPlayerLengthChangedEventArgs e) =>
         PlayerTrace.Write("vlc", "length_ms " + e.Length);
@@ -377,5 +479,94 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
         PlayerTrace.Write(
             "vlc",
             FormattableString.Invariant($"clock time_ms={_lastMediaTime} position={_lastPosition:0.000} via={via}"));
+    }
+
+    private void OnWarmupTick(int generation)
+    {
+        if (generation != Volatile.Read(ref _warmupGen) || Volatile.Read(ref _disposed) == 1)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        PlaybackWarmup.Decision decision;
+        lock (_warmupGate)
+        {
+            if (generation != _warmupGen || !_warmup.Active)
+            {
+                return;
+            }
+
+            decision = _warmup.Poll(now);
+        }
+
+        if (decision.Step == WarmupStep.Wait && Player is not null && Volatile.Read(ref _finishedGen) != generation)
+        {
+            // Mute before the audio output exists is ignored. Keep applying it
+            // until the hold ends.
+            Player.Mute = true;
+            if (Volatile.Read(ref _finishedGen) == generation)
+            {
+                Player.Mute = false;
+            }
+        }
+
+        if (decision.Step == WarmupStep.Release)
+        {
+            FinishWarmup(generation, decision.Reason);
+        }
+    }
+
+
+    private void FinishWarmup(int generation, string reason)
+    {
+        if (!ClaimFinish(generation))
+        {
+            return;
+        }
+
+        _warmupTimer?.Dispose();
+        lock (_warmupGate)
+        {
+            _warmup.Finish();
+        }
+
+        var playing = reason != "pause";
+        var elapsed = Math.Max(0, Environment.TickCount64 - _warmup.StartedAt);
+        if (Player is not null)
+        {
+            Player.Mute = false;
+            if (!playing)
+            {
+                Player.SetPause(true);
+            }
+        }
+
+        PlayerTrace.Write(
+            "app",
+            FormattableString.Invariant(
+                $"warmup end reason={reason} frame={(_warmup.FrameReady ? 1 : 0)} buffer={(_warmup.BufferReady ? 100 : 0)} settle_ms={PlaybackWarmup.SettleMs} elapsed_ms={elapsed}"));
+    }
+
+    private bool ClaimFinish(int generation)
+    {
+        while (true)
+        {
+            if (generation != Volatile.Read(ref _warmupGen) || Volatile.Read(ref _disposed) == 1)
+            {
+                return false;
+            }
+
+            var finished = Volatile.Read(ref _finishedGen);
+            if (finished == generation)
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _finishedGen, generation, finished) == finished)
+            {
+                return generation == Volatile.Read(ref _warmupGen) && Volatile.Read(ref _disposed) == 0;
+            }
+        }
     }
 }

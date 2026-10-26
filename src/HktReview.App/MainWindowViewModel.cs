@@ -701,7 +701,8 @@ public sealed class MainWindowViewModel : Observable
             PlayerTrace.Write("app", "play");
             // LibVLC keeps reporting the pre-seek time while paused. Hold the
             // playhead on the seek we already applied. Play unpauses without
-            // seeking again when that seek landed.
+            // seeking again when that seek landed. Play during the open
+            // warm-up starts now; it does not wait out the settle.
             var held = _clock.PausedSeekTarget;
             _clock.Play();
             if (held is double target)

@@ -658,6 +658,77 @@ public class ReviewTests
     }
 
     [Fact]
+    public void WarmupHoldsUntilTheFirstFrameAndAFullBufferThenSettles()
+    {
+        var warmup = new PlaybackWarmup();
+        warmup.ObserveFrame(0);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(5_000).Step);
+        Assert.Equal(WarmupStep.Wait, warmup.PlayNow().Step);
+
+        warmup.Begin(0);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(100).Step);
+
+        warmup.ObserveFrame(100);
+        warmup.ObserveBuffer(40, 150);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(500).Step);
+        Assert.False(warmup.BufferReady);
+
+        warmup.ObserveBuffer(100, 200);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(599).Step);
+        var ready = warmup.Poll(600);
+        Assert.Equal(WarmupStep.Release, ready.Step);
+        Assert.Equal("ready", ready.Reason);
+        Assert.False(warmup.Active);
+        warmup.ObserveFrame(6_000);
+        warmup.ObserveBuffer(100, 6_000);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(9_000).Step);
+    }
+
+    [Fact]
+    public void WarmupPlayStartsImmediatelyAndAMissingPictureTimesOut()
+    {
+        var warmup = new PlaybackWarmup();
+        warmup.Begin(0);
+        warmup.ObserveFrame(50);
+        var early = warmup.PlayNow();
+        Assert.Equal(WarmupStep.Release, early.Step);
+        Assert.Equal("play", early.Reason);
+        Assert.False(warmup.Active);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(10_000).Step);
+
+        warmup.Begin(0);
+        warmup.ObserveFrame(100);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(499).Step);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(500).Step);
+        var settled = warmup.Poll(900);
+        Assert.Equal("ready", settled.Reason);
+
+        warmup.Begin(0);
+        Assert.Equal(WarmupStep.Wait, warmup.Poll(1_999).Step);
+        var timedOut = warmup.Poll(2_000);
+        Assert.Equal(WarmupStep.Release, timedOut.Step);
+        Assert.Equal("timeout", timedOut.Reason);
+
+        warmup.Begin(10);
+        var paused = warmup.Cancel();
+        Assert.Equal("pause", paused.Reason);
+        Assert.False(warmup.Active);
+    }
+
+    [Fact]
+    public void WarmupFlagIsOffUnlessRequested()
+    {
+        Assert.False(PlaybackWarmup.IsDisabled([], environment: null));
+        Assert.False(PlaybackWarmup.IsDisabled([], environment: "0"));
+        Assert.True(PlaybackWarmup.IsDisabled([], environment: "1"));
+        Assert.True(PlaybackWarmup.IsDisabled(["--no-warmup"], environment: "0"));
+        Assert.True(PlaybackWarmup.IsDisabled(["show", "--no-warmup=1"], environment: null));
+        Assert.False(PlaybackWarmup.IsDisabled(["--no-warmup=0"], environment: "1"));
+        Assert.False(PlaybackWarmup.IsDisabled(["--no-warmup", "--no-warmup=0"], environment: "1"));
+        Assert.Equal(["show", "video.mp4"], PlaybackWarmup.Strip(["show", "--no-warmup", "video.mp4", "--no-warmup=0"]));
+    }
+
+    [Fact]
     public void PlayingSeekDoesNotSeekAgainOnResume()
     {
         var clock = new FakeClock { IsPlaying = true, PositionSeconds = 0 };

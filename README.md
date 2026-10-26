@@ -31,6 +31,13 @@ HKT_TRACE_PLAYER=1 dotnet run --project src/HktReview.App
 
 Unpausing after a paused seek does not seek again when that seek already landed. The playhead stays on the target and LibVLC is only told to play.
 
+The first open of a file plays the picture with audio muted. Sound starts after the first picture and a full buffer, plus a 400 ms settle, so the opening audio flush is not what you hear. The player is not paused for that hold: resuming a just-opened MP4 makes libmp4 seek and preroll for about a second. A later seek is left alone. Pressing Play during the hold unmutes immediately. The trace lines are `warmup start` and `warmup end reason=ready` (or `play`, `pause`, or `timeout`). `HKT_REVIEW_NO_WARMUP=1` or `--no-warmup` skips the hold.
+
+```bash
+HKT_REVIEW_NO_WARMUP=1 dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
+dotnet run --project src/HktReview.App -- --trace-player --no-warmup path/to/show path/to/video.mp4
+```
+
 Audio output can be switched without rebuilding. `none` (also `off` or `no`) passes `--no-audio`, which is a video-only run for checking whether the stutter is the audio path. A device name is sent to the selected output. With no output set, the device is a Pulse device (`--pulse-audio-device`). Extra LibVLC options are appended as-is, after the built-in arguments, so `--avcodec-hw=none` stays unless one of those extras replaces it.
 
 ```bash
