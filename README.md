@@ -31,6 +31,8 @@ HKT_TRACE_PLAYER=1 dotnet run --project src/HktReview.App
 
 Unpausing after a paused seek does not seek again when that seek already landed. The playhead stays on the target and LibVLC is only told to play.
 
+After the file plays to the end, a click or Play stops and opens the same file again, then seeks once the player can seek. A click stays paused on that line. Play starts there. This restart is not muted. The trace lines are `player ended` and `player restart-after-end target_ms=…`.
+
 The first open of a file plays the picture with audio muted. Sound starts after the first picture and a full buffer, plus a 400 ms settle, so the opening audio flush is not what you hear. The player is not paused for that hold: resuming a just-opened MP4 makes libmp4 seek and preroll for about a second. A later seek is left alone. Pressing Play during the hold unmutes immediately. The trace lines are `warmup start` and `warmup end reason=ready` (or `play`, `pause`, or `timeout`). `HKT_REVIEW_NO_WARMUP=1` or `--no-warmup` skips the hold.
 
 ```bash

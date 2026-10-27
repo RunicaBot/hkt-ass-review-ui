@@ -27,6 +27,8 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     private int _warmupGen;
     private int _finishedGen = -1;
     private int _disposed;
+    private readonly EndRestart _end = new();
+    private string? _openedPath;
 
     public LibVlcClock()
     {
@@ -129,6 +131,8 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
         _pausedSeekTarget = null;
         _pendingSeconds = null;
         _lastAppliedMs = null;
+        _end.Reset();
+        _openedPath = path;
         _media?.Dispose();
         _media = new Media(_libvlc, path, FromType.FromPath);
         _media.AddOption(":" + _hardwareOption.TrimStart('-'));
@@ -171,6 +175,20 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
             return;
         }
 
+        if (_end.Ended || _end.Restarting)
+        {
+            // Play/Seek on an ended player are ignored. Open the file again
+            // and seek once it is seekable. This is not the open warm-up.
+            var start = _end.Play(_pausedSeekTarget ?? _pendingSeconds);
+            LogRestart();
+            if (start)
+            {
+                BeginRestart();
+            }
+
+            return;
+        }
+
         var generation = Volatile.Read(ref _warmupGen);
         PlaybackWarmup.Decision decision;
         lock (_warmupGate)
@@ -186,12 +204,13 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
         // The paused seek already moved the demuxer. Seeking to that same
         // timestamp again on unpause starts another preroll. Unpause only.
-        // A seek that never landed is still applied here.
+        // A seek that never landed is still applied here. An ended player
+        // never counts as already there: that seek was ignored.
         if (ReadyToSeek() && (_pausedSeekTarget ?? _pendingSeconds) is double target)
         {
             var targetMs = ResumeSeek.Milliseconds(target);
             var reported = Player.Time < 0 ? -1 : Player.Time;
-            if (ResumeSeek.AlreadyThere(_lastAppliedMs, reported, targetMs))
+            if (_end.SkipSeek(_lastAppliedMs, reported, targetMs))
             {
                 _pausedSeekTarget = null;
                 if (_pendingSeconds is double pending && ResumeSeek.Milliseconds(pending) != targetMs)
@@ -232,6 +251,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     public void Pause()
     {
         PlayerTrace.Write("player", "pause");
+        _end.HoldPaused();
         var generation = Volatile.Read(ref _warmupGen);
         PlaybackWarmup.Decision decision;
         lock (_warmupGate)
@@ -252,6 +272,21 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
     {
         if (Player is null)
         {
+            return;
+        }
+
+        if (_end.Ended || _end.Restarting)
+        {
+            // A click while ended lands on the line and stays paused, the same
+            // as a click while paused. The seek is applied after the restart
+            // is seekable, not on the stopped player.
+            var start = _end.Seek(seconds, Player.IsPlaying);
+            LogRestart();
+            if (start)
+            {
+                BeginRestart();
+            }
+
             return;
         }
 
@@ -320,6 +355,11 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     public void Pump()
     {
+        if (CompleteRestart())
+        {
+            return;
+        }
+
         if (_pendingSeconds is not double pending || _seeking || !ReadyToSeek())
         {
             return;
@@ -327,6 +367,109 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
         _pendingSeconds = null;
         Seek(pending);
+    }
+
+    private void LogRestart()
+    {
+        if (_end.PendingSeek is double seconds)
+        {
+            PlayerTrace.Write(
+                "player",
+                FormattableString.Invariant($"restart-after-end target_ms={Milliseconds(seconds)}"));
+            return;
+        }
+
+        PlayerTrace.Write("player", "restart-after-end");
+    }
+
+    /// <summary>
+    /// Stop and play the same file. LibVLC ignores Play and Seek after
+    /// EndReached, and Stop from that callback deadlocks, so this runs on the
+    /// next click or Play. The open warm-up is not started and audio is not muted.
+    /// </summary>
+    private void BeginRestart()
+    {
+        if (Player is null)
+        {
+            return;
+        }
+
+        AbandonWarmup();
+        _pendingSeconds = null;
+        Player.Stop();
+        // Re-assign the media. Play on the association that already ended is ignored.
+        if (_media is not null)
+        {
+            Player.Media = null;
+        }
+
+        var started = _media is not null && Player.Play(_media);
+        if (!started && _libvlc is not null && _openedPath is not null)
+        {
+            _media?.Dispose();
+            _media = new Media(_libvlc, _openedPath, FromType.FromPath);
+            _media.AddOption(":" + _hardwareOption.TrimStart('-'));
+            Player.Play(_media);
+        }
+
+        Player.Mute = false;
+        Player.SetRate((float)_rate);
+        CompleteRestart();
+    }
+
+    private void AbandonWarmup()
+    {
+        var generation = Volatile.Read(ref _warmupGen);
+        lock (_warmupGate)
+        {
+            _warmup.Finish();
+        }
+
+        _warmupTimer?.Dispose();
+        _warmupTimer = null;
+        ClaimFinish(generation);
+        if (Player is not null)
+        {
+            Player.Mute = false;
+        }
+    }
+
+    /// <summary>
+    /// Returns true when a restart is still in progress, so a normal pending
+    /// seek is left alone until the restarted player can take the target.
+    /// </summary>
+    private bool CompleteRestart()
+    {
+        if (!_end.Restarting || Player is null)
+        {
+            return false;
+        }
+
+        var ready = _end.Poll(ReadyToSeek());
+        if (!ready.Completed)
+        {
+            return true;
+        }
+
+        if (ready.SeekSeconds is not double seconds)
+        {
+            return false;
+        }
+
+        // The seek on the stopped player never happened. Do not skip it.
+        _lastAppliedMs = null;
+        if (!ready.Resume && Player.IsPlaying)
+        {
+            Player.SetPause(true);
+        }
+
+        if (!ready.Resume)
+        {
+            _pausedSeekTarget = seconds;
+        }
+
+        Apply(seconds, ready.Resume);
+        return false;
     }
 
     private bool ReadyToSeek() => Player is { IsSeekable: true, Length: > 0 };
@@ -405,7 +548,16 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
 
     private void OnEncounteredError(object? sender, EventArgs e) => PlayerTrace.Write("vlc", "encountered error");
 
-    private void OnEndReached(object? sender, EventArgs e) => PlayerTrace.Write("vlc", "end reached");
+    private void OnEndReached(object? sender, EventArgs e)
+    {
+        // Do not Stop here. LibVLC deadlocks if Stop runs on this callback.
+        // The next Seek or Play restarts the media on the UI thread.
+        _end.MarkEnded();
+        _lastAppliedMs = null;
+        _pausedSeekTarget = null;
+        PlayerTrace.Write("player", "ended");
+        PlayerTrace.Write("vlc", "end reached");
+    }
 
     private void OnBuffering(object? sender, MediaPlayerBufferingEventArgs e)
     {

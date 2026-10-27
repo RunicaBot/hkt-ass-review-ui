@@ -658,6 +658,87 @@ public class ReviewTests
     }
 
     [Fact]
+    public void EndRestart_ClickWhileEndedStaysPausedUntilPlay()
+    {
+        var end = new EndRestart();
+        end.MarkEnded();
+        Assert.False(end.SkipSeek(lastAppliedMs: 8000, reportedMs: 8000, targetMs: 8000));
+
+        Assert.True(end.Seek(8, playing: false));
+        Assert.False(end.Seek(4, playing: false));
+        Assert.Equal(4, end.PendingSeek);
+        Assert.False(end.Poll(seekable: false).Completed);
+
+        Assert.False(end.Play(pausedSeekTarget: 8));
+        var ready = end.Poll(seekable: true);
+        Assert.True(ready.Completed);
+        Assert.Equal(4, ready.SeekSeconds);
+        Assert.True(ready.Resume);
+        Assert.False(end.Ended);
+        Assert.True(end.SkipSeek(4000, 4000, 4000));
+    }
+
+    [Fact]
+    public void EndRestart_ClickWithoutPlayLandsPaused()
+    {
+        var end = new EndRestart();
+        end.MarkEnded();
+        Assert.True(end.Seek(8, playing: false));
+        var ready = end.Poll(seekable: true);
+        Assert.True(ready.Completed);
+        Assert.Equal(8, ready.SeekSeconds);
+        Assert.False(ready.Resume);
+    }
+
+    [Fact]
+    public void EndRestart_PauseDuringRestartLandsPaused()
+    {
+        var end = new EndRestart();
+        end.MarkEnded();
+        Assert.True(end.Play(3));
+        end.HoldPaused();
+        var ready = end.Poll(seekable: true);
+        Assert.Equal(3, ready.SeekSeconds);
+        Assert.False(ready.Resume);
+    }
+
+    [Fact]
+    public void EndRestart_PlayWithoutAClickStartsPlayback()
+    {
+        var end = new EndRestart();
+        end.MarkEnded();
+        Assert.True(end.Play(null));
+        var ready = end.Poll(seekable: false);
+        Assert.True(ready.Completed);
+        Assert.Null(ready.SeekSeconds);
+        Assert.True(ready.Resume);
+    }
+
+    [Fact]
+    public void AfterPlaybackEnds_ClickingALineSeeksAndPlayStartsThere()
+    {
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 12, DurationSeconds = 20 };
+        var view = OpenView(clock).View;
+        clock.ReachEnd();
+        Assert.True(clock.Ended);
+
+        view.Selected = view.Rows[3];
+
+        Assert.False(clock.IsPlaying);
+        Assert.Equal(1, clock.RestartCount);
+        Assert.Equal(8, clock.PositionSeconds, 3);
+        Assert.Equal(1, clock.SeekCount);
+        Assert.False(clock.Ended);
+
+        view.TogglePlay();
+
+        Assert.True(clock.IsPlaying);
+        Assert.Equal(8, clock.PositionSeconds, 3);
+        Assert.Equal(1, clock.SeekCount);
+        Assert.Equal(1, clock.RestartCount);
+    }
+
+    [Fact]
     public void WarmupHoldsUntilTheFirstFrameAndAFullBufferThenSettles()
     {
         var warmup = new PlaybackWarmup();
@@ -1783,17 +1864,42 @@ public class ReviewTests
 
         public double? PausedSeekTarget { get; private set; }
 
+        public int RestartCount { get; private set; }
+
+        public bool Ended => _end.Ended;
+
         private long? _lastAppliedMs;
+
+        private readonly EndRestart _end = new();
 
         public void ForgetAppliedSeek() => _lastAppliedMs = null;
 
+        public void ReachEnd()
+        {
+            IsPlaying = false;
+            PausedSeekTarget = null;
+            _lastAppliedMs = null;
+            _end.MarkEnded();
+        }
+
         public void Play()
         {
+            if (_end.Play(PausedSeekTarget))
+            {
+                RestartCount++;
+            }
+
+            if (_end.Restarting)
+            {
+                FinishRestart();
+                return;
+            }
+
             if (PausedSeekTarget is double target)
             {
                 var targetMs = ResumeSeek.Milliseconds(target);
                 var reported = ResumeSeek.Milliseconds(PositionSeconds);
-                var skip = ResumeSeek.AlreadyThere(_lastAppliedMs, reported, targetMs);
+                var skip = _end.SkipSeek(_lastAppliedMs, reported, targetMs);
                 PausedSeekTarget = null;
                 IsPlaying = true;
                 if (!skip)
@@ -1807,9 +1913,52 @@ public class ReviewTests
             IsPlaying = true;
         }
 
-        public void Pause() => IsPlaying = false;
+        public void Pause()
+        {
+            _end.HoldPaused();
+            IsPlaying = false;
+        }
 
         public void Seek(double seconds)
+        {
+            if (_end.Seek(seconds, IsPlaying))
+            {
+                RestartCount++;
+            }
+
+            if (_end.Restarting)
+            {
+                FinishRestart();
+                return;
+            }
+
+            RecordSeek(seconds);
+        }
+
+        private void FinishRestart()
+        {
+            var ready = _end.Poll(seekable: true);
+            if (!ready.Completed)
+            {
+                return;
+            }
+
+            if (ready.SeekSeconds is double seconds)
+            {
+                IsPlaying = ready.Resume;
+                RecordSeek(seconds);
+                if (!ready.Resume)
+                {
+                    IsPlaying = false;
+                }
+
+                return;
+            }
+
+            IsPlaying = ready.Resume;
+        }
+
+        private void RecordSeek(double seconds)
         {
             SeekCount++;
             Seeks.Add(seconds);
