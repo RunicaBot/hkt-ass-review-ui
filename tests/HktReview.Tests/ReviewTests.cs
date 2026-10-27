@@ -424,6 +424,101 @@ public class ReviewTests
 
         var unsure = CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.Unsure, "sample-show");
         Assert.Equal([3], unsure);
+
+        var everyHigh = CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.High, "sample-show");
+        Assert.Equal(19, everyHigh.Count);
+        Assert.DoesNotContain(3, everyHigh);
+        Assert.Equal(everyHigh.OrderBy(index => index), everyHigh);
+        Assert.Empty(CueQueue.VisibleIndexes(cues, Lookup, CueQueueMode.Medium, "sample-show"));
+    }
+
+    [Fact]
+    public void HintConfidenceMatchesHighAndMediumIgnoringCase()
+    {
+        var directory = CopySample();
+        File.Delete(Path.Combine(directory, "diarization", "speaker_hints.json"));
+        File.WriteAllText(
+            Path.Combine(directory, "diarization", "speaker_hints.tsv"),
+            "start\tend\tsegment\tcurrent_tag\tja_text\thint_name\tconfidence\ttop_cos\tmargin\trunner_up\n"
+            + "0:00:01.00\t0:00:03.20\t1\tA\t\tKokoha Fujino\tHIGH\t0.90\t0.10\tKokoha Eguchi\n"
+            + "0:00:03.20\t0:00:05.00\t2\tA\t\tKokoha Eguchi\tMedium\t0.80\t0.10\tYuka Akiyoshi\n"
+            + "0:00:08.00\t0:00:10.00\t3\tA\t\tYuka Akiyoshi\tunsure\t0.50\t0.01\tYuka Eura\n");
+
+        var hints = new SpeakerHintSource().Load(directory);
+        Assert.Equal(
+            [HintConfidence.High, HintConfidence.Medium, HintConfidence.Unsure],
+            hints.Select(hint => hint.Confidence));
+    }
+
+    [Fact]
+    public void HighAndMediumFiltersListEveryMatchingCue()
+    {
+        var directory = CopySample();
+        File.Delete(Path.Combine(directory, "diarization", "speaker_hints.json"));
+        File.WriteAllText(
+            Path.Combine(directory, "diarization", "speaker_hints.tsv"),
+            "start\tend\tsegment\tcurrent_tag\tja_text\thint_name\tconfidence\ttop_cos\tmargin\trunner_up\n"
+            + "0:00:01.00\t0:00:03.20\t1\tA\t\tKokoha Fujino\tHIGH\t0.90\t0.10\tKokoha Eguchi\n"
+            + "0:00:03.20\t0:00:05.00\t2\tA\t\tKokoha Eguchi\tMedium\t0.80\t0.10\tYuka Akiyoshi\n"
+            + "0:00:08.00\t0:00:10.00\t3\tA\t\tYuka Akiyoshi\thigh\t0.90\t0.20\tYuka Eura\n"
+            + "0:00:10.00\t0:00:12.00\t4\tA\t\tYuka Eura\tMEDIUM\t0.70\t0.10\tYuka Akiyoshi\n");
+        var time = new ManualTime();
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 8.2, DurationSeconds = 12 };
+        var view = new MainWindowViewModel(
+            clock,
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(directory, "session.json")),
+            time);
+        view.OpenPack(directory);
+        var video = Path.Combine(directory, "lod.mp4");
+        File.WriteAllBytes(video, [0]);
+        view.OpenVideo(video);
+
+        var highRow = view.Rows.Single(row => row.Cue.Identity == "0:00:08.00");
+        view.Selected = highRow;
+        var seeks = clock.SeekCount;
+
+        view.ShowHighCommand.Execute(null);
+
+        Assert.Equal(CueQueueMode.High, view.QueueMode);
+        Assert.Equal(["0:00:01.00", "0:00:08.00"], view.VisibleRows.Select(row => row.Cue.Identity));
+        Assert.Equal("High: 2", view.QueueLabel);
+        Assert.Same(highRow, view.Selected);
+        Assert.Equal(seeks, clock.SeekCount);
+
+        view.PreviousCueCommand.Execute(null);
+        Assert.Equal("0:00:01.00", view.Selected!.Cue.Identity);
+        view.NextCueCommand.Execute(null);
+        Assert.Same(highRow, view.Selected);
+
+        view.ShowMediumCommand.Execute(null);
+
+        Assert.Equal(["0:00:03.20", "0:00:10.00"], view.VisibleRows.Select(row => row.Cue.Identity));
+        Assert.Equal("Medium: 2", view.QueueLabel);
+        Assert.Equal("0:00:03.20", view.Selected!.Cue.Identity);
+        Assert.Equal(seeks + 2, clock.SeekCount);
+
+        time.Advance(TimeSpan.FromMilliseconds(800));
+        view.SyncPlayhead();
+
+        var follows = 0;
+        view.ActiveRowChanged += (_, _) => follows++;
+        clock.PositionSeconds = 8.5;
+        view.SyncPlayhead();
+        Assert.Equal(0, follows);
+        Assert.Equal("0:00:03.20", view.Selected.Cue.Identity);
+
+        clock.PositionSeconds = 3.4;
+        view.SyncPlayhead();
+        Assert.Equal(1, follows);
+
+        view.ConfirmCommand.Execute(null);
+        Assert.Equal("0:00:10.00", view.Selected!.Cue.Identity);
+        Assert.Equal(CueQueueMode.Medium, view.QueueMode);
     }
 
     [Fact]

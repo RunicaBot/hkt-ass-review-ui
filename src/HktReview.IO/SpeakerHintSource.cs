@@ -154,13 +154,25 @@ public sealed class SpeakerHintSource : ISpeakerHintSource
         return hints;
     }
 
-    private static HintConfidence ParseConfidence(string value) => value switch
+    private static HintConfidence ParseConfidence(string value)
     {
-        "high" => HintConfidence.High,
-        "medium" => HintConfidence.Medium,
-        "unsure" => HintConfidence.Unsure,
-        _ => throw new HintFormatException("confidence", $"Hints are disabled. Unknown confidence \"{value}\"."),
-    };
+        if (value.Equals("high", StringComparison.OrdinalIgnoreCase))
+        {
+            return HintConfidence.High;
+        }
+
+        if (value.Equals("medium", StringComparison.OrdinalIgnoreCase))
+        {
+            return HintConfidence.Medium;
+        }
+
+        if (value.Equals("unsure", StringComparison.OrdinalIgnoreCase))
+        {
+            return HintConfidence.Unsure;
+        }
+
+        throw new HintFormatException("confidence", $"Hints are disabled. Unknown confidence \"{value}\".");
+    }
 
     private static double? ParseDouble(string? value)
     {

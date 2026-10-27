@@ -7,6 +7,8 @@ namespace HktReview.Domain;
 public enum CueQueueMode
 {
     All,
+    High,
+    Medium,
     Unsure,
     SpotCheck,
 }
@@ -26,7 +28,12 @@ public static class CueQueue
             return Enumerable.Range(0, cues.Count).ToArray();
         }
 
-        var wanted = mode == CueQueueMode.Unsure ? HintConfidence.Unsure : HintConfidence.High;
+        var wanted = mode switch
+        {
+            CueQueueMode.Unsure => HintConfidence.Unsure,
+            CueQueueMode.Medium => HintConfidence.Medium,
+            _ => HintConfidence.High,
+        };
         var matched = new List<int>();
         for (var i = 0; i < cues.Count; i++)
         {
@@ -37,7 +44,8 @@ public static class CueQueue
             }
         }
 
-        if (mode == CueQueueMode.Unsure || matched.Count <= SpotCheckSize)
+        // High and Medium show every matching line. Only Spot-check samples.
+        if (mode != CueQueueMode.SpotCheck || matched.Count <= SpotCheckSize)
         {
             return matched;
         }

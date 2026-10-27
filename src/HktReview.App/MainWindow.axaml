@@ -50,6 +50,8 @@
     <DockPanel Grid.Row="3" Margin="0,0,0,8">
       <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
         <Button Content="All cues" Command="{Binding ShowAllCommand}" />
+        <Button Content="High" Command="{Binding ShowHighCommand}" />
+        <Button Content="Medium" Command="{Binding ShowMediumCommand}" />
         <Button Content="Unsure hints" Command="{Binding ShowUnsureCommand}" />
         <Button Content="Spot-check" Command="{Binding ShowSpotCheckCommand}" />
         <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />

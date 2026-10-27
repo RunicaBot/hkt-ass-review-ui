@@ -135,6 +135,8 @@ public sealed class MainWindowViewModel : Observable
         TextMismatchCommand = new RelayCommand(ToggleTextMismatch, () => IsSpeechSelected);
         SplitSpeakersCommand = new RelayCommand(SplitSpeakers, () => IsSpeechSelected && HasVideo);
         ShowAllCommand = new RelayCommand(() => SetQueue(CueQueueMode.All));
+        ShowHighCommand = new RelayCommand(() => SetQueue(CueQueueMode.High));
+        ShowMediumCommand = new RelayCommand(() => SetQueue(CueQueueMode.Medium));
         ShowUnsureCommand = new RelayCommand(() => SetQueue(CueQueueMode.Unsure));
         ShowSpotCheckCommand = new RelayCommand(() => SetQueue(CueQueueMode.SpotCheck));
     }
@@ -227,6 +229,10 @@ public sealed class MainWindowViewModel : Observable
 
     public RelayCommand ShowAllCommand { get; }
 
+    public RelayCommand ShowHighCommand { get; }
+
+    public RelayCommand ShowMediumCommand { get; }
+
     public RelayCommand ShowUnsureCommand { get; }
 
     public RelayCommand ShowSpotCheckCommand { get; }
@@ -235,6 +241,8 @@ public sealed class MainWindowViewModel : Observable
 
     public string QueueLabel => _queueMode switch
     {
+        CueQueueMode.High => $"High: {VisibleRows.Count}",
+        CueQueueMode.Medium => $"Medium: {VisibleRows.Count}",
         CueQueueMode.Unsure => $"Unsure hints: {VisibleRows.Count}",
         CueQueueMode.SpotCheck => $"Spot-check: {VisibleRows.Count} high",
         _ => $"{Rows.Count} cues",
