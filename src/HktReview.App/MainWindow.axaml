@@ -8,7 +8,16 @@
         Height="860"
         MinWidth="980"
         MinHeight="680">
-  <Grid Margin="10" RowDefinitions="Auto,Auto,180,*,Auto,Auto">
+  <Grid Margin="10">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" MinHeight="140" />
+      <RowDefinition Height="10" />
+      <RowDefinition Height="*" MinHeight="160" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
     <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,8">
       <Button Grid.Column="0" Content="Open pack" Click="OpenPackClick" Margin="0,0,8,0" />
       <Button Grid.Column="1" Content="Open video" Click="OpenVideoClick" Margin="0,0,12,0" />
@@ -37,9 +46,9 @@
       <Button Grid.Column="7" Content="Speed +" Command="{Binding SpeedUpCommand}" />
     </Grid>
 
-    <Grid Grid.Row="2" ColumnDefinitions="*,320" Margin="0,0,0,8">
+    <Grid Grid.Row="2" ColumnDefinitions="*,320">
       <Border Grid.Column="0" Background="#111" Margin="0,0,8,0">
-        <vlc:VideoView x:Name="VideoView" />
+        <vlc:VideoView x:Name="VideoView" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
       </Border>
       <DockPanel Grid.Column="1">
         <TextBlock DockPanel.Dock="Top" Text="Speaker" FontWeight="SemiBold" Margin="0,0,0,6" />
@@ -47,7 +56,15 @@
       </DockPanel>
     </Grid>
 
-    <DockPanel Grid.Row="3" Margin="0,0,0,8">
+    <GridSplitter x:Name="VideoDivider"
+                  Grid.Row="3"
+                  Height="10"
+                  ResizeDirection="Rows"
+                  ShowsPreview="False"
+                  Background="#5C5C5C"
+                  HorizontalAlignment="Stretch" />
+
+    <DockPanel Grid.Row="4" Margin="0,8,0,8">
       <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
         <Button Content="All cues" Command="{Binding ShowAllCommand}" />
         <Button Content="High" Command="{Binding ShowHighCommand}" />
@@ -126,7 +143,7 @@
     </DataGrid>
     </DockPanel>
 
-    <StackPanel Grid.Row="4" Spacing="6" Margin="0,0,0,8">
+    <StackPanel Grid.Row="5" Spacing="6" Margin="0,0,0,8">
       <TextBox Text="{Binding EditorText}" AcceptsReturn="True" MinHeight="44" Watermark="Raw ASS text, override tags included" />
       <WrapPanel>
         <Button Content="Set text" Command="{Binding SetTextCommand}" Margin="0,0,6,6" />
@@ -203,6 +220,6 @@
       </WrapPanel>
     </StackPanel>
 
-    <TextBlock Grid.Row="5" Text="{Binding Status}" TextWrapping="Wrap" />
+    <TextBlock Grid.Row="6" Text="{Binding Status}" TextWrapping="Wrap" />
   </Grid>
 </Window>

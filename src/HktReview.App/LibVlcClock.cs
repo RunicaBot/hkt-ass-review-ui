@@ -60,6 +60,7 @@ public sealed class LibVlcClock : IMediaClock, IDisposable
                 launch.AudioOutput,
                 launch.AudioDevice,
                 launch.ExtraArgs);
+            PlayerTrace.Write("app", "aout " + VlcLaunchOptions.ChosenAudioOutput(launch.AudioOutput));
             PlayerTrace.Write("app", VlcLaunchOptions.LastArgLine ?? "vlc-args");
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
             _libvlc = new LibVLC(vlcArgs);

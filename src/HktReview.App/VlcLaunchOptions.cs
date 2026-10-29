@@ -16,6 +16,12 @@ public static class VlcLaunchOptions
 
     public const string ExtraArgsVariable = "HKT_REVIEW_VLC_ARGS";
 
+    /// <summary>
+    /// Linux default. Pulse was picking up Easy Effects and stuttering.
+    /// Windows and macOS keep LibVLC's own output unless one is named.
+    /// </summary>
+    public const string DefaultAudioOutput = "alsa";
+
     public static string? LastArgLine { get; private set; }
 
     public static void QuietNativeLogs()
@@ -51,12 +57,13 @@ public static class VlcLaunchOptions
             trace ? "--verbose=2" : "--quiet",
             HardwareArgument(hardwareDecode),
         };
-        if (AudioOutputArgument(audioOutput) is { } output)
+        var chosen = ChosenAudioOutput(audioOutput);
+        if (AudioOutputArgument(chosen) is { } output)
         {
             args.Add(output);
         }
 
-        if (DeviceArgument(audioOutput, audioDevice) is { } device)
+        if (DeviceArgument(chosen, audioDevice) is { } device)
         {
             args.Add(device);
         }
@@ -103,9 +110,29 @@ public static class VlcLaunchOptions
         return new VlcLaunch(hardwareEnv, output, device, extra);
     }
 
-    public static string? AudioOutputArgument(string? output)
+    /// <summary>
+    /// The module that will actually be requested. Blank means ALSA on Linux
+    /// and LibVLC's own default elsewhere. <c>none</c> is <c>--no-audio</c>.
+    /// </summary>
+    public static string ChosenAudioOutput(string? output)
     {
         if (string.IsNullOrWhiteSpace(output))
+        {
+            return OperatingSystem.IsLinux() ? DefaultAudioOutput : "default";
+        }
+
+        if (IsAudioDisabled(output))
+        {
+            return "none";
+        }
+
+        var module = output.Trim().ToLowerInvariant();
+        return module is "pulseaudio" ? "pulse" : module;
+    }
+
+    public static string? AudioOutputArgument(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output) || output.Trim().Equals("default", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -131,7 +158,9 @@ public static class VlcLaunchOptions
             return null;
         }
 
-        var module = string.IsNullOrWhiteSpace(output) ? "pulse" : output.Trim().ToLowerInvariant();
+        var module = string.IsNullOrWhiteSpace(output) || output.Trim().Equals("default", StringComparison.OrdinalIgnoreCase)
+            ? (OperatingSystem.IsLinux() ? DefaultAudioOutput : "pulse")
+            : output.Trim().ToLowerInvariant();
         if (module is "pulseaudio")
         {
             module = "pulse";

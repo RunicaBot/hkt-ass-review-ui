@@ -968,12 +968,63 @@ public class ReviewTests
         Assert.Contains("--avcodec-hw=none", defaults);
         Assert.Contains("--quiet", defaults);
         Assert.DoesNotContain("--no-audio", defaults);
-        Assert.DoesNotContain(defaults, arg => arg.StartsWith("--aout", StringComparison.Ordinal));
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Contains("--aout=alsa", defaults);
+        }
+        else
+        {
+            Assert.DoesNotContain(defaults, arg => arg.StartsWith("--aout", StringComparison.Ordinal));
+        }
         Assert.Equal("--avcodec-hw=none", VlcLaunchOptions.HardwareArgument("0"));
         Assert.Equal("--avcodec-hw=none", VlcLaunchOptions.HardwareArgument("nope"));
         Assert.Equal("--avcodec-hw=any", VlcLaunchOptions.HardwareArgument("any"));
         Assert.Equal("--avcodec-hw=vaapi", VlcLaunchOptions.HardwareArgument("VAAPI"));
         Assert.Equal("--avcodec-hw=nvdec", VlcLaunchOptions.HardwareArgument("nvdec"));
+    }
+
+    [Fact]
+    public void AlsaIsTheDefaultAudioOutputAndCanBeOverridden()
+    {
+        Assert.Equal(OperatingSystem.IsLinux() ? "alsa" : "default", VlcLaunchOptions.ChosenAudioOutput(null));
+        Assert.Equal("none", VlcLaunchOptions.ChosenAudioOutput("none"));
+        Assert.Equal("pulse", VlcLaunchOptions.ChosenAudioOutput("PULSE"));
+
+        var pulse = VlcLaunchOptions.Resolve(["--aout=pulse"], hardwareEnv: null, audioOutputEnv: null, audioDeviceEnv: null, extraArgsEnv: null);
+        Assert.Contains("--aout=pulse", VlcLaunchOptions.Create(null, audioOutput: pulse.AudioOutput));
+
+        var fromEnv = VlcLaunchOptions.Resolve([], hardwareEnv: null, audioOutputEnv: "none", audioDeviceEnv: "hw:0,0", extraArgsEnv: null);
+        var silent = VlcLaunchOptions.Create(null, audioOutput: fromEnv.AudioOutput, audioDevice: fromEnv.AudioDevice);
+        Assert.Contains("--no-audio", silent);
+        Assert.DoesNotContain(silent, arg => arg.Contains("audio-device", StringComparison.Ordinal));
+
+        if (OperatingSystem.IsLinux())
+        {
+            var deviceOnly = VlcLaunchOptions.Create(null, audioDevice: "hw:1,0");
+            Assert.Contains("--aout=alsa", deviceOnly);
+            Assert.Contains("--alsa-audio-device=hw:1,0", deviceOnly);
+        }
+    }
+
+    [Fact]
+    public void VideoSplitRemembersAFractionBetweenTheLimits()
+    {
+        Assert.Equal(0.5, VideoSplit.Normalize(double.NaN));
+        Assert.Equal(0.2, VideoSplit.Normalize(0.01));
+        Assert.Equal(0.8, VideoSplit.Normalize(2));
+        Assert.Equal(0.35, VideoSplit.Normalize(0.35));
+        Assert.Equal(0.5, VideoSplit.Fraction(0, 0));
+        Assert.Equal(0.25, VideoSplit.Fraction(100, 300), 3);
+
+        var path = Path.Combine(Path.GetTempPath(), "hkt-layout-" + Guid.NewGuid().ToString("N") + ".json");
+        var store = new LayoutStore(path);
+        Assert.Equal(0.5, store.LoadVideoFraction());
+        store.SaveVideoFraction(0.62);
+        Assert.Equal(0.62, new LayoutStore(path).LoadVideoFraction(), 3);
+        store.SaveVideoFraction(double.NaN);
+        Assert.Equal(0.5, new LayoutStore(path).LoadVideoFraction());
+        File.WriteAllText(path, "{not json");
+        Assert.Equal(0.5, new LayoutStore(path).LoadVideoFraction());
     }
 
     [Fact]

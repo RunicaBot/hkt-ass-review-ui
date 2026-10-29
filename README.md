@@ -40,14 +40,14 @@ HKT_REVIEW_NO_WARMUP=1 dotnet run --project src/HktReview.App -- --trace-player 
 dotnet run --project src/HktReview.App -- --trace-player --no-warmup path/to/show path/to/video.mp4
 ```
 
-Audio output can be switched without rebuilding. `none` (also `off` or `no`) passes `--no-audio`, which is a video-only run for checking whether the stutter is the audio path. A device name is sent to the selected output. With no output set, the device is a Pulse device (`--pulse-audio-device`). Extra LibVLC options are appended as-is, after the built-in arguments, so `--avcodec-hw=none` stays unless one of those extras replaces it.
+Audio output can be switched without rebuilding. On Linux the default is ALSA (`--aout=alsa`), which avoids the Pulse / Easy Effects path. `pulse` switches back. `none` (also `off` or `no`) passes `--no-audio`, which is a video-only run for checking whether the stutter is the audio path. A device name is sent to the selected output (`--alsa-audio-device` when the output is unset on Linux). The trace line at start is `aout alsa` (or `pulse` or `none`). Extra LibVLC options are appended as-is, after the built-in arguments, so `--avcodec-hw=none` stays unless one of those extras replaces it.
 
 ```bash
 # Video only. The trace should have no Pulse "way too late" / "flushing buffers" lines.
 HKT_REVIEW_AOUT=none dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
 
-# ALSA instead of Pulse / EasyEffects.
-HKT_REVIEW_AOUT=alsa HKT_REVIEW_AUDIO_DEVICE=hw:0,0 dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
+# ALSA is already the default. Name a device if the default card is wrong.
+HKT_REVIEW_AUDIO_DEVICE=hw:0,0 dotnet run --project src/HktReview.App -- --trace-player path/to/show path/to/video.mp4
 
 # The same switches as flags. Flags win over the environment variables.
 dotnet run --project src/HktReview.App -- --trace-player --aout=pulse --audio-device=alsa_output.pci-0000_00_1f.3.analog-stereo path/to/show path/to/video.mp4
@@ -77,6 +77,7 @@ dotnet run --project src/HktReview.App -- path/to/show path/to/video.mp4
 
 - **Open pack** chooses the show folder (`show.json`, the ASS, optional `diarization/speaker_hints.tsv` and `.json`).
 - **Open video** chooses the local LOD file. The transport clock is that file. There is no separate offset.
+- The video and the cue list start at half the space between the transport and the editor. Drag the divider between them. Each side keeps a minimum height. The ratio is remembered in `layout.json` next to the session file.
 - The cue list shows Start, End, Name, raw Text, hint, and confidence on every row, kept in start order. A retime that passes a neighbor moves that row and leaves the selection and scroll where they were. Click a row to seek, including the row that is already selected. Click a speech cue's Name cell to open the speaker grid. Click a hint name to accept it as that row's speaker. **Follow playback** scrolls the list to the cue under the playhead while the video plays; unchecking it stops that, and the choice is remembered for the show.
 - Speed steps are 0.5×, 0.75×, 1×, 1.25×, 1.5×, and 2×.
 - **Set text**, **Set in**, **Set out**, nudge the whole cue ±0.10 s / ±0.01 s, and nudge only the start (`Q`/`W`) or only the end (`E`/`R`) by the same steps (Shift is 0.01 s), **Merge next**, **Delete**, **Insert**, **Insert note**, and **Add line note** write `<show>/review_decisions.jsonl`. Holding `Q`/`W`/`E`/`R`, or holding a ± timestamp button, writes one `retime` on release. A short click is one step. A boundary nudge that would collapse the cue is refused. Merge keeps the survivor text and records the other line as `absorbed_text` with `absorbed_action` `drop`. **Add line note** records a Subtitleist comment in `review_decisions.jsonl` only and does not change the cue text. Each saved line note has **Edit** and **Delete**. Edit changes the text (`delete_note` in the history, then a new `note`). Delete removes it from `review_decisions.jsonl`. `Ctrl+Delete` deletes the note being edited, or the last line note. The history file keeps the `delete_note` line. **Save speaker note** records a Diarizer comment on the speaker decision only, after a speaker has been saved. **Edit** loads it back into the box. **Delete**, or clearing the box and saving, removes `note` from `review/speaker_decisions.jsonl` and appends `{"record":"delete_note",...}` to the speaker history. `Ctrl+Shift+Delete` does that delete. Removing either note leaves the other note and the `M` flag as they were. The row shows the two notes with separate labels.

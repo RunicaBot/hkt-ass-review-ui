@@ -19,10 +19,13 @@ public partial class MainWindow : Window
     private Action? _holdStep;
     private bool _holding;
     private Avalonia.Vector? _cueScroll;
+    private readonly LayoutStore _layout = new();
+    private readonly DispatcherTimer _splitSave;
 
     public MainWindow()
     {
         InitializeComponent();
+        ApplySavedSplit();
         _clock = new LibVlcClock();
         _viewModel = new MainWindowViewModel(
             _clock,
@@ -73,7 +76,74 @@ public partial class MainWindow : Window
         HookHoldNudge("NudgeEndForwardFine", () => _viewModel.PreviewNudgeEdge(startEdge: false, 0.01));
         HookHoldNudge("NudgeEndForwardCoarse", () => _viewModel.PreviewNudgeEdge(startEdge: false, 0.10));
         SpeakerMenu.PickedSame += (_, name) => _viewModel.ApplyPickedSpeaker(name);
+        _splitSave = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _splitSave.Tick += (_, _) =>
+        {
+            _splitSave.Stop();
+            SaveSplit();
+        };
+        if (VideoBand is { } video)
+        {
+            video.PropertyChanged += OnSplitRowChanged;
+        }
+
+        if (CueBand is { } cueBand)
+        {
+            cueBand.PropertyChanged += OnSplitRowChanged;
+        }
+
+        if (this.FindControl<GridSplitter>("VideoDivider") is { } split)
+        {
+            split.AddHandler(
+                InputElement.PointerReleasedEvent,
+                (_, _) => SaveSplit(),
+                RoutingStrategies.Tunnel | RoutingStrategies.Bubble,
+                handledEventsToo: true);
+        }
+
         Opened += OnOpened;
+    }
+
+    private void OnSplitRowChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != RowDefinition.HeightProperty)
+        {
+            return;
+        }
+
+        _splitSave.Stop();
+        _splitSave.Start();
+    }
+
+    private RowDefinition? VideoBand => (Content as Grid)?.RowDefinitions.ElementAtOrDefault(2);
+
+    private RowDefinition? CueBand => (Content as Grid)?.RowDefinitions.ElementAtOrDefault(4);
+
+    private void ApplySavedSplit()
+    {
+        if (VideoBand is not { } video || CueBand is not { } cues)
+        {
+            return;
+        }
+
+        var fraction = _layout.LoadVideoFraction();
+        video.Height = new GridLength(fraction, GridUnitType.Star);
+        cues.Height = new GridLength(1 - fraction, GridUnitType.Star);
+    }
+
+    private void SaveSplit()
+    {
+        if (VideoBand is not { } video || CueBand is not { } cues)
+        {
+            return;
+        }
+
+        if (video.ActualHeight <= 0 || cues.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        _layout.SaveVideoFraction(VideoSplit.Fraction(video.ActualHeight, cues.ActualHeight));
     }
 
     private void HookHoldNudge(string name, Action preview)
@@ -129,6 +199,9 @@ public partial class MainWindow : Window
         if (this.FindControl<VideoView>("VideoView") is { } video && _clock.Player is not null)
         {
             video.MediaPlayer = _clock.Player;
+            // Zero means the picture fits the view, so a drag of the divider
+            // does not leave the last frame at the old size.
+            _clock.Player.Scale = 0;
         }
 
         foreach (var argument in Environment.GetCommandLineArgs().Skip(1))
@@ -458,6 +531,8 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         EndHold(commit: false);
+        _splitSave.Stop();
+        SaveSplit();
         _timer.Stop();
         _clock.Dispose();
         base.OnClosed(e);
