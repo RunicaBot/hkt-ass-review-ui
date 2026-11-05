@@ -21,7 +21,7 @@ The app writes sibling patch files. The ASS file stays byte-for-byte unchanged. 
 - Optional diarizer hints, joined on Start.
 - Speaker picker: `show.json` members, then names on the ASS that are not in that cast, then All, Multiple, Crowd, Unknown. A Guest box stores the name and a `guest` flag separately.
 - Kokoha pair and Yuka pair stay distinct.
-- Subtitle decisions: `<show>/review_decisions.jsonl` is the file to apply (header, then collapsed ops). `<show>/review_decisions.history.jsonl` is the raw audit log.
+- Subtitle decisions: `<show>/review/review_decisions.jsonl` is the file to apply (header, then collapsed ops). `<show>/review/review_decisions.history.jsonl` is the raw audit log. A file still sitting next to the ASS is moved into `review/` the first time it is read.
 - Speaker decisions: `<show>/review/speaker_decisions.jsonl` is the file to join (same header, then one decision per cue). `<show>/review/speaker_decisions.history.jsonl` is the raw speaker log.
 
 ## Out of v1
@@ -58,12 +58,14 @@ The feedback pack is the show workdir. Video is bound from local storage and is 
 <show>/
   show.json
   <ass path from show.json>          # read-only
-  review_decisions.jsonl             # canonical subtitle patch; header + collapsed ops
-  review_decisions.history.jsonl     # raw subtitle log; not the file to apply
+  speaker_hints.tsv                  # optional, same folder as the ASS
+  speaker_hints.json                 # optional twin, preferred when it parses
   diarization/
-    speaker_hints.tsv                # optional
-    speaker_hints.json               # optional twin
+    speaker_hints.tsv                # fallback when the opened folder has no hints
+    speaker_hints.json
   review/
+    review_decisions.jsonl           # canonical subtitle patch; header + collapsed ops
+    review_decisions.history.jsonl   # raw subtitle log; not the file to apply
     speaker_decisions.jsonl          # canonical speaker export; same header, one final line per cue
     speaker_decisions.history.jsonl  # raw speaker log; not the Diarizer join file
 ```
@@ -108,9 +110,9 @@ Session memory (last video path, last speed) lives outside the pack, under the p
 
 An untouched `Member` line (Name is `Member` and that cue has no speaker decision) is drawn in amber with a dot. A cue with any speaker decision shows a check, including a `Member` line the reviewer marked `unsure`. A saved `solo_clean` adds `S` on that mark. A saved `text_mismatch` adds `≠`. `C` confirms the current hint. `S` toggles `solo_clean` when the subject is allowed to be a seed, and writes that bool immediately when the cue already has a speaker decision. `M` toggles `text_mismatch`. Neither key fires while a text box or the speaker grid has focus.
 
-**Queues.** `All cues` shows the folded list. `High` shows every cue whose joined hint confidence is `high`. `Medium` shows every cue whose joined hint confidence is `medium`. `Unsure hints` shows only cues whose joined hint confidence is `unsure`. `Spot-check` shows a sample of 15 `high` hints, or every high hint when the show has fewer than 15. The sample is a Fisher-Yates draw seeded by `show.json` `id` (or the show directory) plus `|high|15`, then put back in cue order, so the same show always yields the same lines. Confidence is the hints TSV `confidence` column (the seventh column of the ten-column file) and matches `high`, `medium`, and `unsure` without regard to case. Switching filters keeps the selected row when it is still visible, and keeps the list scroll. In a filtered queue, confirm, fix, and unsure move the selection to the next visible cue. Follow playback and previous/next stay inside that queue.
+**Queues.** `All cues` shows the folded list. `High` shows every cue whose joined hint confidence is `high`. `Medium` shows every cue whose joined hint confidence is `medium`. `Unsure hints` shows only cues whose joined hint confidence is `unsure`. `Spot-check` shows a sample of 15 `high` hints, or every high hint when the show has fewer than 15. The sample is a Fisher-Yates draw seeded by `show.json` `id` (or the show directory) plus `|high|15`, then put back in cue order, so the same show always yields the same lines. Confidence is the hints TSV `confidence` column (the seventh column of the ten-column file) and matches `high`, `medium`, and `unsure` without regard to case. Switching filters keeps the selected row when it is still visible, and keeps the list scroll. In a filtered queue, confirm, fix, and unsure move the selection to the next visible cue. A hint click does that in every queue, including All cues. Follow playback and previous/next stay inside that queue.
 
-**Hint detail.** Hint name, confidence chip, `runner_up`, `ja_text`, `top_cos`, `margin`, `segment`, and `current_tag`. Clicking the hint name in the list is the same as picking that speaker. A cue with no hint, or a Style `Note` row, does not write a decision. `solo_clean` is a checkbox on confirm, fix, and each split part: this cue is a clean solo the diarizer may use as an enrollment seed. It starts unchecked and is stored only on the speaker log. `text_mismatch` means the speaker is right and the translated text is not what was said. It is not an ASS field.
+**Hint detail.** Hint name, confidence chip, `runner_up`, `ja_text`, `top_cos`, `margin`, `segment`, and `current_tag`. Clicking the hint name accepts that hint and then selects the next visible cue, whether or not a confidence filter is on. That next cue is the following row in the list on screen, the same step a filtered queue already takes after confirm, fix, or unsure. It does not skip lines that already have a decision, and it does not search the full show for an unreviewed cue. Clicking the rest of the row, or its start, still seeks to that line. A cue with no hint, or a Style `Note` row, does not write a decision. `solo_clean` is a checkbox on confirm, fix, and each split part: this cue is a clean solo the diarizer may use as an enrollment seed. It starts unchecked and is stored only on the speaker log. `text_mismatch` means the speaker is right and the translated text is not what was said. It is not an ASS field.
 
 **Status.** Last append path and any write error. The ASS path keeps a read-only badge.
 
@@ -163,12 +165,12 @@ All five values are always written. Null means the pack had no `show.json` id, n
 
 ## Subtitle patch
 
-`<show>/review_decisions.jsonl` is the only subtitle file to apply. It is a sibling of the ASS, not a rewrite of the ASS. The writer rewrites it as:
+`<show>/review/review_decisions.jsonl` is the only subtitle file to apply. It lives in `review/` with the speaker decisions, not as a rewrite of the ASS. A `review_decisions.jsonl` still next to the ASS is moved into `review/` on the first read, unless `review/` already has the file. The writer rewrites it as:
 
 1. The header above, then
 2. Collapsed ops, in the order they first survived.
 
-`<show>/review_decisions.history.jsonl` is the raw audit log. A held `Q`/`W`/`E`/`R` is one history line, written on release. Button clicks append one line each. The history file is not the apply file. The first time the writer sees a header-less `review_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file.
+`<show>/review/review_decisions.history.jsonl` is the raw audit log. A held `Q`/`W`/`E`/`R` is one history line, written on release. Button clicks append one line each. The history file is not the apply file. The first time the writer sees a header-less `review_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file.
 
 Collapse keeps the last `retime`, the last `set_text`, and the last `set_speaker` for a cue. The cue key is `cue_id` when present. A line that has only `start` uses that start's `cue_id` when the log associates the start with exactly one `cue_id`, so an older line and a new line for the same cue collapse together. Otherwise the key is `start`. `note`, `merge`, `split`, `insert`, and `delete` are kept. A `delete` does not drop earlier notes. A `delete_note` removes one kept `note` for that cue (`note_index` is the note's place in the current list, and `comment` is the text) and is left out of the canonical file. The history line stays. Editing a line note appends `delete_note` for the old text and a new `note`.
 
@@ -196,7 +198,7 @@ Preservation fields are `layer`, `style`, `margin_l`, `margin_r`, `margin_v`, an
 
 An `insert` whose `start` matches an existing identity is refused and is not appended.
 
-A subtitle `note` is the line note for Subtitleist (`check audio: …`). It is written only to `review_decisions.jsonl` and its history. It is not copied onto the speaker decision. A speaker note is a different comment, for Diarizer, stored only as `note` on the speaker decision. `text_mismatch` is the boolean on the speaker decision and does not carry that comment. An older file that stored the same string in both places still loads.
+A subtitle `note` is the line note for Subtitleist (`check audio: …`). It is written only to `review/review_decisions.jsonl` and its history. It is not copied onto the speaker decision. A speaker note is a different comment, for Diarizer, stored only as `note` on the speaker decision. `text_mismatch` is the boolean on the speaker decision and does not carry that comment. An older file that stored the same string in both places still loads.
 
 ```jsonl
 {"record":"header","show_id":"sample-show","ass_file":"sample.en.ass","ass_sha256":"<hex>","hints_file":"diarization/speaker_hints.json","hints_sha256":"<hex>"}
@@ -225,7 +227,7 @@ Displayed list order is displayed start, then original file order. An op whose c
 
 ## Diarizer hints
 
-Optional. When both files exist, the JSON twin is used if it parses, and the TSV is the fallback. A missing `diarization/` directory leaves the hint column empty and leaves the rest of the UI available. A hints file that is present but missing a required column disables hints and reports the column name.
+Optional. The opened folder is checked first, for `speaker_hints.json` and `speaker_hints.tsv` next to the ASS. `diarization/` is used only when the opened folder has neither file. When both a JSON twin and a TSV exist in the chosen place, the JSON is used if it parses, and the TSV is the fallback. Missing hints leave the hint column empty and leave the rest of the UI available. A hints file that is present but missing a required column disables hints and reports the column name.
 
 TSV header, tab-separated, in this order:
 
@@ -248,7 +250,7 @@ The only speaker export Diarizer should join is `<show>/review/speaker_decisions
 
 `review/speaker_decisions.history.jsonl` is the append-only raw log of every speaker action, including confirms that a later fix replaced. It is not the join file. The first time the writer sees an old header-less `speaker_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file. The reader still accepts a header-less file and a JSON array, and the latest line for a `cue_start` wins. `cue_start` is the cue identity (verbatim original Start). `cue_id` is the same dialogue index as on the subtitle op.
 
-`review_decisions.jsonl` is the subtitle patch only. It uses `op`, never `action`. Confirm and fix also write `set_speaker` there so the cue list and Subtitleist can change Name. That mirror is not a second speaker format: it has no `solo_clean`, `hint_was`, `confidence_was`, or `text_mismatch`. Do not join it to hints. Apply the collapsed subtitle file, not the history file.
+`review/review_decisions.jsonl` is the subtitle patch only. It uses `op`, never `action`. Confirm and fix also write `set_speaker` there so the cue list and Subtitleist can change Name. That mirror is not a second speaker format: it has no `solo_clean`, `hint_was`, `confidence_was`, or `text_mismatch`. Do not join it to hints. Apply the collapsed subtitle file, not the history file.
 
 | `action` | Fields | Meaning |
 | --- | --- | --- |
@@ -259,7 +261,7 @@ The only speaker export Diarizer should join is `<show>/review/speaker_decisions
 
 `speaker` is the canonical English full name (`members[].name`), or the bare guest name. A unique `nickname`, or a unique given name, resolves to that full name. Kokoha does not: two members share it, so the string is left as written and the picker keeps both full names. `speaker_display` is the nickname when it differs from `speaker`, and is omitted otherwise. Older lines used `name`; the reader accepts `name` as an alias when `speaker` is absent, on the decision and on each part. New lines write `speaker` only. A stored `Guest:` prefix is read as the bare name with `guest` true; new lines do not write that prefix. `guest` and `off_cast` are always present on a decision that has a speaker. `cue_end`, `hint_was`, and `confidence_was` are always present. `hint_was` and `confidence_was` are the hint shown at decision time, JSON null when the cue had no hint. They are copied onto the decision so a later retime does not require joining hints again. `solo_clean` and `text_mismatch` are always present booleans. `note` is the speaker note for Diarizer. It is omitted when there is none. It is not the subtitle line note, and `text_mismatch` does not store that comment. `at` is optional. Other null properties are omitted. `solo_clean` is false for `All`, `Multiple`, and `Crowd`.
 
-`S` on a cue that already has a decision rewrites that cue's line with the new `solo_clean`. It does not invent a confirm. `S` before the first decision stays on the checkbox and is stored by the next confirm, fix, or split. `M` sets `text_mismatch` on the speaker decision and writes one subtitle `note`. The comment is the line-note box, or `text mismatch` when that box is empty. The comment is not stored on the speaker decision. Turning `M` off clears the boolean and does not write another subtitle note, and it does not remove the line note that `M` added. On a cue with no decision yet, `M` writes `confirm` when the current speaker resolves to the hint, otherwise `fix`, with `text_mismatch` true and no speaker `note`, plus that subtitle `note`. **Add line note** writes only the subtitle `note`. **Update line note** writes `delete_note` for the old text, then a new `note`. **Delete** on a line note writes only `delete_note`. That removes the comment from `review_decisions.jsonl` and leaves `text_mismatch` and the speaker `note` untouched, including when the deleted comment is the `M` comment. **Save speaker note** rewrites `note` on the cue's existing speaker decision and does not write a subtitle op. It does not create a decision; the reviewer saves a speaker first. Clearing the box and saving, or **Delete** on the speaker note, appends `{"record":"delete_note","cue_start","cue_id","note","at"}` to `review/speaker_decisions.history.jsonl` and rewrites the canonical decision without `note`. The speaker, `text_mismatch`, and the line note stay. A later confirm, fix, split, or unsure keeps a speaker `note` that is still present. It does not copy the line note across, and it does not put a deleted speaker note back. The cue row shows the two comments with different labels. `Ctrl+Delete` removes the line note being edited, or the last line note. `Ctrl+Shift+Delete` removes the speaker note.
+`S` on a cue that already has a decision rewrites that cue's line with the new `solo_clean`. It does not invent a confirm. `S` before the first decision stays on the checkbox and is stored by the next confirm, fix, or split. `M` sets `text_mismatch` on the speaker decision and writes one subtitle `note`. The comment is the line-note box, or `text mismatch` when that box is empty. The comment is not stored on the speaker decision. Turning `M` off clears the boolean and does not write another subtitle note, and it does not remove the line note that `M` added. On a cue with no decision yet, `M` writes `confirm` when the current speaker resolves to the hint, otherwise `fix`, with `text_mismatch` true and no speaker `note`, plus that subtitle `note`. **Add line note** writes only the subtitle `note`. **Update line note** writes `delete_note` for the old text, then a new `note`. **Delete** on a line note writes only `delete_note`. That removes the comment from `review/review_decisions.jsonl` and leaves `text_mismatch` and the speaker `note` untouched, including when the deleted comment is the `M` comment. **Save speaker note** rewrites `note` on the cue's existing speaker decision and does not write a subtitle op. It does not create a decision; the reviewer saves a speaker first. Clearing the box and saving, or **Delete** on the speaker note, appends `{"record":"delete_note","cue_start","cue_id","note","at"}` to `review/speaker_decisions.history.jsonl` and rewrites the canonical decision without `note`. The speaker, `text_mismatch`, and the line note stay. A later confirm, fix, split, or unsure keeps a speaker `note` that is still present. It does not copy the line note across, and it does not put a deleted speaker note back. The cue row shows the two comments with different labels. `Ctrl+Delete` removes the line note being edited, or the last line note. `Ctrl+Shift+Delete` removes the speaker note.
 
 Split at playhead on a speech cue writes this `split` decision and the subtitle `split`. Part 1 is the picked speaker, or the cue Name. Part 2 is the part-2 picker, or part 1 when that picker is empty. An existing `text_mismatch` and speaker `note` are kept on that split line. A Style `Note` cue still splits in the subtitle patch only. This is the one split: speaker `parts[]` and subtitle `parts[]` describe the same cut.
 

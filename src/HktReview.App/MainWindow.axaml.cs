@@ -269,7 +269,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        _viewModel.ActivateRow(row);
         _viewModel.AcceptHint(row);
         e.Handled = true;
     }

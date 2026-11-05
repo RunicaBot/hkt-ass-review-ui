@@ -38,6 +38,7 @@ public sealed class MainWindowViewModel : Observable
     private bool _followPlayback = true;
     private bool _loadingSolo;
     private bool _applyingSpeaker;
+    private bool _suppressSeek;
     private CueRow? _playingRow;
     private bool _gestureOpen;
     private bool _committingGesture;
@@ -467,7 +468,7 @@ public sealed class MainWindowViewModel : Observable
             ApplySoloFromRow(value);
             RefreshDetail();
             NotifySelection();
-            if (value is not null && _hasVideo)
+            if (value is not null && _hasVideo && !_suppressSeek)
             {
                 RequestSeek(value.Cue.DisplayStartSeconds);
             }
@@ -1133,7 +1134,7 @@ public sealed class MainWindowViewModel : Observable
     /// Writes the named speaker now. A pick that resolves to the current hint is a confirm.
     /// Any other pick is a fix. <c>C</c> remains confirm-the-hint.
     /// </summary>
-    public void ApplyPickedSpeaker(string? name, bool guest = false)
+    public void ApplyPickedSpeaker(string? name, bool guest = false, bool advanceInAll = false)
     {
         if (_applyingSpeaker || _restoring || string.IsNullOrWhiteSpace(name))
         {
@@ -1159,14 +1160,19 @@ public sealed class MainWindowViewModel : Observable
         {
             if (agrees)
             {
-                CommitSpeaker(ReviewEditor.Confirm(cue, hint, SoloClean, _manifest), "confirm", advance: true);
+                CommitSpeaker(
+                    ReviewEditor.Confirm(cue, hint, SoloClean, _manifest),
+                    "confirm",
+                    advance: true,
+                    advanceInAll: advanceInAll);
                 return;
             }
 
             CommitSpeaker(
                 ReviewEditor.Fix(cue, label.Speaker, SoloClean, hint, _manifest, guest: label.Guest),
                 "fix",
-                advance: true);
+                advance: true,
+                advanceInAll: advanceInAll);
         }
         finally
         {
@@ -1188,9 +1194,19 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
+        // Selecting the clicked row is how the decision is written. Do not
+        // seek there: the jump after the write is the next line in the list.
         if (!ReferenceEquals(Selected, row))
         {
-            Selected = row;
+            _suppressSeek = true;
+            try
+            {
+                Selected = row;
+            }
+            finally
+            {
+                _suppressSeek = false;
+            }
         }
 
         var label = SpeakerNames.Resolve(_manifest, hint);
@@ -1201,7 +1217,7 @@ public sealed class MainWindowViewModel : Observable
         }
 
         _restoring = false;
-        ApplyPickedSpeaker(label.Speaker, label.Guest);
+        ApplyPickedSpeaker(label.Speaker, label.Guest, advanceInAll: true);
     }
 
     public void ToggleTextMismatch()
@@ -1496,7 +1512,7 @@ public sealed class MainWindowViewModel : Observable
         }
     }
 
-    private bool CommitSpeaker(SpeakerEditResult result, string verb, bool advance = false)
+    private bool CommitSpeaker(SpeakerEditResult result, string verb, bool advance = false, bool advanceInAll = false)
     {
         if (!result.Ok || result.Decision is null)
         {
@@ -1543,7 +1559,10 @@ public sealed class MainWindowViewModel : Observable
             _ops = _patches.Read(_showDirectory).ToList();
             _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
             var warnings = Rebuild(identity);
-            if (advance && _queueMode != CueQueueMode.All)
+            // A filtered queue already steps to the next visible row. A hint
+            // click does that in the full list too. Confirm, fix, and unsure
+            // from the buttons still stay put when the list is not filtered.
+            if (advance && (advanceInAll || _queueMode != CueQueueMode.All))
             {
                 AdvanceVisible();
             }

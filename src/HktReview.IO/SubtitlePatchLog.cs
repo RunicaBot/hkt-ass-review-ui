@@ -10,12 +10,14 @@ public sealed class SubtitlePatchLog : ISubtitlePatchLog
 
     public IReadOnlyList<PatchOp> Read(string showDirectory)
     {
+        MoveLegacyIntoReview(showDirectory);
         var path = Path.Combine(showDirectory, ShowPaths.SubtitlePatch);
         return ReadFile(path).Ops;
     }
 
     public ExportHeader? ReadHeader(string showDirectory)
     {
+        MoveLegacyIntoReview(showDirectory);
         var path = Path.Combine(showDirectory, ShowPaths.SubtitlePatch);
         return ReadFile(path).Header;
     }
@@ -23,11 +25,18 @@ public sealed class SubtitlePatchLog : ISubtitlePatchLog
     public void Append(string showDirectory, PatchOp op, ExportContext? context = null)
     {
         context ??= new ExportContext();
+        MoveLegacyIntoReview(showDirectory);
         var canonical = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SubtitlePatch));
         var history = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SubtitleHistory));
         if (canonical.EndsWith(".ass", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Refusing to write an ASS file.");
+        }
+
+        var historyDirectory = Path.GetDirectoryName(history);
+        if (!string.IsNullOrEmpty(historyDirectory))
+        {
+            Directory.CreateDirectory(historyDirectory);
         }
 
         MigrateLegacy(canonical, history);
@@ -36,6 +45,36 @@ public sealed class SubtitlePatchLog : ISubtitlePatchLog
         var lines = new List<string> { JsonSerializer.Serialize(context.Header(), ReviewJson.Options) };
         lines.AddRange(collapsed.Select(item => JsonSerializer.Serialize(item, ReviewJson.Options)));
         JsonlLog.ReplaceRaw(canonical, lines);
+    }
+
+    /// <summary>
+    /// A pack that still has the subtitle files next to the ASS is moved into <c>review/</c>
+    /// the first time it is read or written. A file already in <c>review/</c> wins.
+    /// </summary>
+    private static void MoveLegacyIntoReview(string showDirectory)
+    {
+        MoveOnce(
+            Path.Combine(showDirectory, ShowPaths.LegacySubtitlePatch),
+            Path.Combine(showDirectory, ShowPaths.SubtitlePatch));
+        MoveOnce(
+            Path.Combine(showDirectory, ShowPaths.LegacySubtitleHistory),
+            Path.Combine(showDirectory, ShowPaths.SubtitleHistory));
+    }
+
+    private static void MoveOnce(string legacy, string current)
+    {
+        if (!File.Exists(legacy) || File.Exists(current))
+        {
+            return;
+        }
+
+        var directory = Path.GetDirectoryName(current);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        File.Move(legacy, current);
     }
 
     private static void MigrateLegacy(string canonical, string history)

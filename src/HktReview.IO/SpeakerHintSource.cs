@@ -22,46 +22,71 @@ public sealed class SpeakerHintSource : ISpeakerHintSource
 
     public IReadOnlyList<SpeakerHint> Load(string showDirectory)
     {
-        var directory = Path.Combine(showDirectory, ShowPaths.HintDirectory);
-        if (!Directory.Exists(directory))
+        var located = Locate(showDirectory);
+        if (located is null)
         {
             return [];
         }
 
-        var jsonPath = Path.Combine(showDirectory, ShowPaths.HintJson);
-        var tsvPath = Path.Combine(showDirectory, ShowPaths.HintTsv);
-        var jsonExists = File.Exists(jsonPath);
-        var tsvExists = File.Exists(tsvPath);
-        if (!jsonExists && !tsvExists)
-        {
-            return [];
-        }
-
-        if (jsonExists)
+        if (located.JsonExists)
         {
             try
             {
-                return ReadJson(jsonPath);
+                return ReadJson(located.JsonPath);
             }
-            catch (Exception) when (tsvExists)
+            catch (Exception) when (located.TsvExists)
             {
-                return ReadTsv(tsvPath);
+                return ReadTsv(located.TsvPath);
             }
         }
 
-        return ReadTsv(tsvPath);
+        return ReadTsv(located.TsvPath);
     }
 
     public string? LoadedRelativePath(string showDirectory)
     {
-        var directory = Path.Combine(showDirectory, ShowPaths.HintDirectory);
-        if (!Directory.Exists(directory))
+        var located = Locate(showDirectory);
+        if (located is null)
         {
             return null;
         }
 
-        var jsonPath = Path.Combine(showDirectory, ShowPaths.HintJson);
-        var tsvPath = Path.Combine(showDirectory, ShowPaths.HintTsv);
+        if (located.JsonExists)
+        {
+            try
+            {
+                _ = ReadJson(located.JsonPath);
+                return located.JsonRelative;
+            }
+            catch (Exception) when (located.TsvExists)
+            {
+                return located.TsvRelative;
+            }
+        }
+
+        return located.TsvRelative;
+    }
+
+    /// <summary>
+    /// Hints beside the ASS win. <c>diarization/</c> is only the fallback for packs that still nest them.
+    /// </summary>
+    private static HintPlace? Locate(string showDirectory)
+    {
+        var beside = Place(showDirectory, "", ShowPaths.HintFileNameJson, ShowPaths.HintFileNameTsv);
+        if (beside is not null)
+        {
+            return beside;
+        }
+
+        return Place(showDirectory, ShowPaths.HintDirectory, ShowPaths.HintFileNameJson, ShowPaths.HintFileNameTsv);
+    }
+
+    private static HintPlace? Place(string showDirectory, string folder, string jsonName, string tsvName)
+    {
+        var jsonRelative = string.IsNullOrEmpty(folder) ? jsonName : folder + "/" + jsonName;
+        var tsvRelative = string.IsNullOrEmpty(folder) ? tsvName : folder + "/" + tsvName;
+        var jsonPath = Path.Combine(showDirectory, jsonRelative);
+        var tsvPath = Path.Combine(showDirectory, tsvRelative);
         var jsonExists = File.Exists(jsonPath);
         var tsvExists = File.Exists(tsvPath);
         if (!jsonExists && !tsvExists)
@@ -69,21 +94,16 @@ public sealed class SpeakerHintSource : ISpeakerHintSource
             return null;
         }
 
-        if (jsonExists)
-        {
-            try
-            {
-                _ = ReadJson(jsonPath);
-                return ShowPaths.HintJson;
-            }
-            catch (Exception) when (tsvExists)
-            {
-                return ShowPaths.HintTsv;
-            }
-        }
-
-        return ShowPaths.HintTsv;
+        return new HintPlace(jsonPath, tsvPath, jsonRelative, tsvRelative, jsonExists, tsvExists);
     }
+
+    private sealed record HintPlace(
+        string JsonPath,
+        string TsvPath,
+        string JsonRelative,
+        string TsvRelative,
+        bool JsonExists,
+        bool TsvExists);
 
     private static IReadOnlyList<SpeakerHint> ReadJson(string path)
     {

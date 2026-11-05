@@ -120,7 +120,7 @@ public class ReviewTests
         log.Append(directory, ReviewEditor.SetSpeaker(first, "Kokoha Fujino").Op!);
         log.Append(directory, ReviewEditor.SetText(first, "Hello, everyone.").Op!);
 
-        var patchPath = Path.Combine(directory, "review_decisions.jsonl");
+        var patchPath = Path.Combine(directory, ShowPaths.SubtitlePatch);
         var lines = File.ReadAllLines(patchPath);
         Assert.Equal(3, lines.Length);
         Assert.StartsWith("{\"record\":\"header\"", lines[0]);
@@ -136,10 +136,12 @@ public class ReviewTests
 
         var arrayDir = CopySample();
         File.WriteAllText(
-            Path.Combine(arrayDir, "review_decisions.jsonl"),
+            Path.Combine(arrayDir, ShowPaths.LegacySubtitlePatch),
             "[{\"op\":\"delete\",\"start\":\"0:00:05.00\"}]");
         var folded = CueFold.Apply(reader.Read(Path.Combine(arrayDir, "sample.en.ass")), new SubtitlePatchLog().Read(arrayDir));
         Assert.DoesNotContain(folded.Cues, cue => cue.Identity == "0:00:05.00");
+        Assert.False(File.Exists(Path.Combine(arrayDir, ShowPaths.LegacySubtitlePatch)));
+        Assert.True(File.Exists(Path.Combine(arrayDir, ShowPaths.SubtitlePatch)));
     }
 
     [Fact]
@@ -1392,6 +1394,7 @@ public class ReviewTests
         var directory = CopySample();
         var assPath = Path.Combine(directory, "sample.en.ass");
         var before = File.ReadAllBytes(assPath);
+        Directory.CreateDirectory(Path.Combine(directory, ShowPaths.ReviewDirectory));
         File.WriteAllText(
             Path.Combine(directory, ShowPaths.SubtitlePatch),
             """
@@ -1408,7 +1411,7 @@ public class ReviewTests
             new SpeakerDecisionLog(),
             new SessionStore(Path.Combine(directory, "session.json")));
         view.OpenPack(directory);
-        Assert.Contains("Refusing to apply review_decisions.jsonl", view.Status);
+        Assert.Contains("Refusing to apply " + ShowPaths.SubtitlePatch, view.Status);
         Assert.Contains("old.ass", view.Status);
         Assert.Contains("deadbeef", view.Status);
         Assert.Equal("Hello, everyone.", view.Rows[0].Text);
@@ -1420,6 +1423,7 @@ public class ReviewTests
         Assert.Contains("\"text\":\"STALE\"", File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch)));
 
         var legacy = CopySample();
+        Directory.CreateDirectory(Path.Combine(legacy, ShowPaths.ReviewDirectory));
         File.WriteAllText(
             Path.Combine(legacy, ShowPaths.SubtitlePatch),
             "{\"op\":\"set_text\",\"start\":\"0:00:01.00\",\"text\":\"Edited\"}\n");
@@ -1535,13 +1539,13 @@ public class ReviewTests
         Assert.DoesNotContain("check audio", speaker);
 
         var legacy = CopySample();
+        Directory.CreateDirectory(Path.Combine(legacy, ShowPaths.ReviewDirectory));
         File.WriteAllText(
             Path.Combine(legacy, ShowPaths.SubtitlePatch),
             """
             {"op":"note","start":"0:00:01.00","cue_id":"0","comment":"check audio: overlap"}
 
             """);
-        Directory.CreateDirectory(Path.Combine(legacy, "review"));
         File.WriteAllText(
             Path.Combine(legacy, ShowPaths.SpeakerDecisions),
             """
@@ -1613,6 +1617,7 @@ public class ReviewTests
     {
         var (view, _) = OpenView();
         view.AcceptHint(view.Rows[0]);
+        Assert.Equal("0:00:03.20", view.Selected!.Cue.Identity);
         var row = view.Rows.Single(item => item.Cue.Identity == "0:00:01.00");
         Assert.Equal("Kokoha Fujino", row.NameText);
         Assert.False(view.SoloClean);
@@ -1627,6 +1632,77 @@ public class ReviewTests
         view.AcceptHint(view.Rows[2]);
         Assert.Contains("Notes do not take a speaker", view.Status);
         Assert.Single(File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)), item => item.Contains("\"action\""));
+    }
+
+    [Fact]
+    public void HintClickSeeksTheNextLineAndARowClickStillSeeksThatLine()
+    {
+        var clock = new FakeClock { PositionSeconds = 9, DurationSeconds = 12 };
+        var (view, _) = OpenView(clock);
+        var clicked = view.Rows[0];
+
+        view.AcceptHint(clicked);
+
+        Assert.Equal("Kokoha Fujino", clicked.NameText);
+        Assert.Equal("0:00:03.20", view.Selected!.Cue.Identity);
+        Assert.Equal([3.2], clock.Seeks.Select(seconds => Math.Round(seconds, 1)));
+
+        view.ActivateRow(clicked);
+        Assert.Same(clicked, view.Selected);
+        Assert.Equal(1.0, clock.Seeks[^1], 3);
+
+        view.ConfirmCommand.Execute(null);
+        Assert.Same(clicked, view.Selected);
+        Assert.Equal(1.0, clock.Seeks[^1], 3);
+    }
+
+    [Fact]
+    public void HintsBesideTheAssWinOverTheDiarizationFolder()
+    {
+        var directory = CopySample();
+        File.WriteAllText(
+            Path.Combine(directory, ShowPaths.HintFileNameJson),
+            """[{"start":"0:00:01.00","end":"0:00:02.00","segment":"1","current_tag":"A","ja_text":"root","hint_name":"Yuka Eura","confidence":"high"}]""");
+        var source = new SpeakerHintSource();
+        Assert.Equal("Yuka Eura", source.Load(directory)[0].HintName);
+        Assert.Equal(ShowPaths.HintFileNameJson, source.LoadedRelativePath(directory));
+
+        File.Delete(Path.Combine(directory, ShowPaths.HintFileNameJson));
+        Assert.Equal("Kokoha Fujino", source.Load(directory)[0].HintName);
+        Assert.Equal(ShowPaths.HintJson, source.LoadedRelativePath(directory));
+
+        var onlyTsv = CopySample();
+        Directory.Delete(Path.Combine(onlyTsv, ShowPaths.HintDirectory), recursive: true);
+        File.Copy(
+            Path.Combine(directory, ShowPaths.HintTsv),
+            Path.Combine(onlyTsv, ShowPaths.HintFileNameTsv));
+        Assert.Equal("Kokoha Fujino", source.Load(onlyTsv)[0].HintName);
+        Assert.Equal(ShowPaths.HintFileNameTsv, source.LoadedRelativePath(onlyTsv));
+    }
+
+    [Fact]
+    public void SubtitleDecisionsInReviewWinAndARootFileIsMovedOnce()
+    {
+        var directory = CopySample();
+        File.WriteAllText(
+            Path.Combine(directory, ShowPaths.LegacySubtitlePatch),
+            "{\"op\":\"set_text\",\"start\":\"0:00:01.00\",\"cue_id\":\"0\",\"text\":\"Moved\"}\n");
+        File.WriteAllText(
+            Path.Combine(directory, ShowPaths.LegacySubtitleHistory),
+            "{\"op\":\"set_text\",\"start\":\"0:00:01.00\",\"cue_id\":\"0\",\"text\":\"Moved\"}\n");
+
+        var log = new SubtitlePatchLog();
+        Assert.Equal("Moved", log.Read(directory)[0].Text);
+        Assert.False(File.Exists(Path.Combine(directory, ShowPaths.LegacySubtitlePatch)));
+        Assert.False(File.Exists(Path.Combine(directory, ShowPaths.LegacySubtitleHistory)));
+        Assert.Equal("Moved", File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch)).Contains("Moved") ? "Moved" : "");
+        Assert.True(File.Exists(Path.Combine(directory, ShowPaths.SubtitleHistory)));
+
+        File.WriteAllText(
+            Path.Combine(directory, ShowPaths.LegacySubtitlePatch),
+            "{\"op\":\"set_text\",\"start\":\"0:00:01.00\",\"cue_id\":\"0\",\"text\":\"OLD\"}\n");
+        Assert.Equal("Moved", log.Read(directory)[0].Text);
+        Assert.True(File.Exists(Path.Combine(directory, ShowPaths.LegacySubtitlePatch)));
     }
 
     [Fact]
