@@ -1657,6 +1657,39 @@ public class ReviewTests
     }
 
     [Fact]
+    public void RightClickOnTheNameConfirmsAnUnconfirmedHint()
+    {
+        var (view, _) = OpenView();
+        var row = view.Rows[0];
+
+        view.ConfirmUnconfirmedHint(row);
+
+        Assert.Equal("Kokoha Fujino", row.NameText);
+        Assert.True(row.Reviewed);
+        var decisions = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
+        var confirm = Assert.Single(decisions, line => line.Contains("\"action\""));
+        Assert.Contains("\"action\":\"confirm\"", confirm);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", confirm);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", confirm);
+
+        view.ConfirmUnconfirmedHint(row);
+        view.ConfirmUnconfirmedHint(view.Rows[1]);
+        view.ConfirmUnconfirmedHint(view.Rows[2]);
+        Assert.Single(
+            File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)),
+            line => line.Contains("\"action\""));
+
+        var hinted = view.Rows[3];
+        view.Selected = hinted;
+        view.SelectedSpeaker = "Yuka Eura";
+        view.ConfirmUnconfirmedHint(hinted);
+        var fix = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(line => line.Contains("\"cue_start\":\"0:00:08.00\""));
+        Assert.Contains("\"action\":\"fix\"", fix);
+        Assert.Contains("\"speaker\":\"Yuka Eura\"", fix);
+    }
+
+    [Fact]
     public void HintsBesideTheAssWinOverTheDiarizationFolder()
     {
         var directory = CopySample();

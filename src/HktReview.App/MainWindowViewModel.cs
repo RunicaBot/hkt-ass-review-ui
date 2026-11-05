@@ -1006,6 +1006,31 @@ public sealed class MainWindowViewModel : Observable
         CommitSpeaker(ReviewEditor.Confirm(cue, Selected?.Hint, SoloClean, _manifest), "confirm", advance: true);
     }
 
+    /// <summary>
+    /// Right-click on the Name cell. Confirms that row's hint when the cue
+    /// has no speaker decision yet. A cue that already has a decision, or
+    /// has no hint, is left as it is.
+    /// </summary>
+    public void ConfirmUnconfirmedHint(CueRow row)
+    {
+        if (row.Cue.Kind == CueKind.Note || row.Reviewed)
+        {
+            return;
+        }
+
+        if (row.Hint is null || string.IsNullOrWhiteSpace(row.Hint.HintName))
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(Selected, row))
+        {
+            Selected = row;
+        }
+
+        ConfirmHint();
+    }
+
     private void FixSpeaker()
     {
         if (!TryCue(time: false, out var cue))

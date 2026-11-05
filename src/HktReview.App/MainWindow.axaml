@@ -100,7 +100,8 @@
                       HorizontalAlignment="Stretch"
                       HorizontalContentAlignment="Left"
                       VerticalAlignment="Center"
-                      Click="OnNameClick" />
+                      Click="OnNameClick"
+                      PointerPressed="OnNamePointerPressed" />
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>

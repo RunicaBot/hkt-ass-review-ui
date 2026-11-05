@@ -262,6 +262,22 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnNamePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Button button || !e.GetCurrentPoint(button).Properties.IsRightButtonPressed)
+        {
+            return;
+        }
+
+        if (button.DataContext is not CueRow row)
+        {
+            return;
+        }
+
+        _viewModel.ConfirmUnconfirmedHint(row);
+        e.Handled = true;
+    }
+
     private void OnHintClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: CueRow row })
