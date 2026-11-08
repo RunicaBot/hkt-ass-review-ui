@@ -1007,9 +1007,9 @@ public sealed class MainWindowViewModel : Observable
     }
 
     /// <summary>
-    /// Right-click on the Name cell. Confirms that row's hint when the cue
-    /// has no speaker decision yet. A cue that already has a decision, or
-    /// has no hint, is left as it is.
+    /// Right-click on the Name cell. A nonempty name other than Member is
+    /// confirmed as shown. Member or a blank name still confirms the hint.
+    /// A cue that already has a speaker decision is left as it is.
     /// </summary>
     public void ConfirmUnconfirmedHint(CueRow row)
     {
@@ -1018,7 +1018,8 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        if (row.Hint is null || string.IsNullOrWhiteSpace(row.Hint.HintName))
+        var shown = ShownSpeakerName(row);
+        if (shown is null && (row.Hint is null || string.IsNullOrWhiteSpace(row.Hint.HintName)))
         {
             return;
         }
@@ -1028,7 +1029,25 @@ public sealed class MainWindowViewModel : Observable
             Selected = row;
         }
 
+        if (shown is not null)
+        {
+            ApplyPickedSpeaker(shown, row.Cue.Guest);
+            return;
+        }
+
         ConfirmHint();
+    }
+
+    /// <summary>A name already written on the cue. Member and Note are placeholders.</summary>
+    private static string? ShownSpeakerName(CueRow row)
+    {
+        var name = row.Cue.Name.Trim();
+        if (name.Length == 0 || name is "Member" or "Note")
+        {
+            return null;
+        }
+
+        return name;
     }
 
     private void FixSpeaker()

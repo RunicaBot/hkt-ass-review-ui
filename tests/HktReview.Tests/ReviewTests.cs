@@ -1664,16 +1664,15 @@ public class ReviewTests
 
         view.ConfirmUnconfirmedHint(row);
 
-        Assert.Equal("Kokoha Fujino", row.NameText);
+        Assert.Equal("Kokoha Eguchi", row.NameText);
         Assert.True(row.Reviewed);
         var decisions = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions));
-        var confirm = Assert.Single(decisions, line => line.Contains("\"action\""));
-        Assert.Contains("\"action\":\"confirm\"", confirm);
-        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", confirm);
-        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", confirm);
+        var kept = Assert.Single(decisions, line => line.Contains("\"action\""));
+        Assert.Contains("\"action\":\"fix\"", kept);
+        Assert.Contains("\"speaker\":\"Kokoha Eguchi\"", kept);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", kept);
 
         view.ConfirmUnconfirmedHint(row);
-        view.ConfirmUnconfirmedHint(view.Rows[1]);
         view.ConfirmUnconfirmedHint(view.Rows[2]);
         Assert.Single(
             File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions)),
@@ -1687,6 +1686,41 @@ public class ReviewTests
             .Single(line => line.Contains("\"cue_start\":\"0:00:08.00\""));
         Assert.Contains("\"action\":\"fix\"", fix);
         Assert.Contains("\"speaker\":\"Yuka Eura\"", fix);
+    }
+
+    [Fact]
+    public void RightClickConfirmsAShownNameWithoutAHintAndAHintWhenTheNameIsMember()
+    {
+        var (view, _) = OpenView();
+        var bare = view.Rows[1];
+        Assert.Equal("", bare.HintName);
+
+        view.ConfirmUnconfirmedHint(bare);
+
+        Assert.Equal("Kokoha Fujino", bare.NameText);
+        Assert.True(bare.Reviewed);
+        var line = File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SpeakerDecisions))
+            .Single(item => item.Contains("\"cue_start\":\"0:00:03.20\""));
+        Assert.Contains("\"action\":\"fix\"", line);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", line);
+        Assert.Contains("\"hint_was\":null", line);
+
+        var directory = CopySample();
+        var ass = Path.Combine(directory, "sample.en.ass");
+        File.WriteAllText(ass, File.ReadAllText(ass).Replace("Default,Kokoha Eguchi,", "Default,Member,", StringComparison.Ordinal));
+        var memberView = OpenView(directory: directory).View;
+        var member = memberView.Rows[0];
+        Assert.Equal("Member", member.NameText);
+        Assert.Equal("Kokoha Fujino", member.HintName);
+
+        memberView.ConfirmUnconfirmedHint(member);
+
+        Assert.Equal("Kokoha Fujino", member.NameText);
+        var hinted = File.ReadAllLines(Path.Combine(directory, ShowPaths.SpeakerDecisions))
+            .Single(item => item.Contains("\"action\""));
+        Assert.Contains("\"action\":\"confirm\"", hinted);
+        Assert.Contains("\"speaker\":\"Kokoha Fujino\"", hinted);
+        Assert.Contains("\"hint_was\":\"Kokoha Fujino\"", hinted);
     }
 
     [Fact]
@@ -2029,9 +2063,9 @@ public class ReviewTests
         Assert.DoesNotContain(new string('b', 80), previous);
     }
 
-    private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null)
+    private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null, string? directory = null)
     {
-        var directory = CopySample();
+        directory ??= CopySample();
         var media = clock ?? new FakeClock { PositionSeconds = 1.5, DurationSeconds = 12 };
         var view = new MainWindowViewModel(
             media,
