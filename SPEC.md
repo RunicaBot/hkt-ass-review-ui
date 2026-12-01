@@ -227,6 +227,10 @@ Displayed list order is displayed start, then original file order. An op whose c
 
 ## Diarizer hints
 
+Optional `possible_overlaps.tsv` sits next to the hints file (the opened folder, otherwise `diarization/`). When that file is absent the overlap review is not shown. When it is present, an **Overlap review** checkbox appears and the panel stays closed until it is checked. Rows that share `cue_start` and `cue_end` are one item. Each distinct detected change stays visible with its `source_mode`. A name already on the cue is not changed by this panel. The subtitle and speaker JSONL files are not written by loading or reviewing overlaps.
+
+The reviewer records a verdict (`real_overlap`, `speaker_change`, or `no_second_voice`), who the line belongs to (a cast full name, `both`, or a typed name), whether to stack a second subtitle (`yes` or `no`), and an optional note. That state is `review/overlaps_review.jsonl`. **Export overlaps** writes `review/overlaps_review.tsv` and includes only items that have a verdict. Columns, in order: `cue_start`, `cue_end`, `change_time`, `second_voice`, `source_modes`, `verdict`, `line_speaker`, `stack_sub`, `note`. `source_modes` is comma-joined in file order (`bankonly,sameshow`). When change times or second-voice strings differ, the distinct values are joined with ` | `. Play seeks to `change_time` minus one second. Open line seeks to the cue whose start and end match.
+
 Optional. The opened folder is checked first, for `speaker_hints.json` and `speaker_hints.tsv` next to the ASS. `diarization/` is used only when the opened folder has neither file. When both a JSON twin and a TSV exist in the chosen place, the JSON is used if it parses, and the TSV is the fallback. Missing hints leave the hint column empty and leave the rest of the UI available. A hints file that is present but missing a required column disables hints and reports the column name.
 
 TSV header, tab-separated, in this order:

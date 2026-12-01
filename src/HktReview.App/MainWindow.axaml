@@ -73,7 +73,62 @@
         <Button Content="Spot-check" Command="{Binding ShowSpotCheckCommand}" />
         <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
+        <CheckBox Content="Overlap review" IsVisible="{Binding HasOverlaps}" IsChecked="{Binding OverlapsOpen}" VerticalAlignment="Center" Margin="12,0,0,0" />
       </StackPanel>
+    <Border DockPanel.Dock="Bottom"
+            IsVisible="{Binding OverlapsOpen}"
+            MaxHeight="240"
+            Margin="0,6,0,0"
+            Padding="8"
+            Background="#161616"
+            BorderBrush="#333"
+            BorderThickness="1">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+          <TextBlock Text="Overlap review" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Content="Export overlaps" Command="{Binding ExportOverlapsCommand}" />
+          <TextBlock Text="Reviewed rows only. Unreviewed lines are left out." VerticalAlignment="Center" Foreground="#9E9E9E" />
+        </StackPanel>
+        <ScrollViewer>
+          <ItemsControl ItemsSource="{Binding OverlapItems}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="#2A2A2A" BorderThickness="0,0,0,1" Padding="0,6">
+                  <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Content="{Binding TimeText}" Command="{Binding JumpCommand}" />
+                      <TextBlock Text="{Binding MainLine}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding JaText}" TextWrapping="Wrap" Foreground="#BDBDBD" />
+                    <ItemsControl ItemsSource="{Binding Changes}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                            <Button Content="Play" Command="{Binding PlayCommand}" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="Verdict" VerticalAlignment="Center" />
+                      <ComboBox ItemsSource="{Binding Verdicts}" SelectedItem="{Binding Verdict}" Width="170" />
+                      <TextBlock Text="Line belongs to" VerticalAlignment="Center" />
+                      <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding LineSpeaker}" Width="180" />
+                      <TextBox Text="{Binding OtherSpeaker}" Watermark="Other member" Width="140" />
+                      <TextBlock Text="Stack sub" VerticalAlignment="Center" />
+                      <ComboBox ItemsSource="{Binding StackChoices}" SelectedItem="{Binding StackSub}" Width="70" />
+                      <TextBox Text="{Binding Note}" Watermark="Note" Width="180" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
     <DataGrid x:Name="CueGrid"
               ItemsSource="{Binding VisibleRows}"
               SelectedItem="{Binding Selected}"

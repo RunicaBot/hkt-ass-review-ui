@@ -17,6 +17,7 @@ public sealed class MainWindowViewModel : Observable
     private readonly ISpeakerDecisionLog _decisionsLog;
     private readonly SessionStore _sessions;
     private readonly TimeProvider _time;
+    private readonly OverlapReviewStore _overlapStore = new();
 
     private readonly List<AssCue> _assCues = [];
     private List<PatchOp> _ops = [];
@@ -73,6 +74,8 @@ public sealed class MainWindowViewModel : Observable
     private double _durationSeconds;
     private string _playheadText = "0:00:00.00";
     private bool _hasVideo;
+    private bool _hasOverlaps;
+    private bool _overlapsOpen;
     private bool _writesEnabled;
     private bool _hintsDisabled;
     private bool _isPlaying;
@@ -140,6 +143,7 @@ public sealed class MainWindowViewModel : Observable
         ShowMediumCommand = new RelayCommand(() => SetQueue(CueQueueMode.Medium));
         ShowUnsureCommand = new RelayCommand(() => SetQueue(CueQueueMode.Unsure));
         ShowSpotCheckCommand = new RelayCommand(() => SetQueue(CueQueueMode.SpotCheck));
+        ExportOverlapsCommand = new RelayCommand(ExportOverlaps, () => HasOverlaps);
     }
 
     public ObservableCollection<CueRow> Rows { get; } = [];
@@ -511,6 +515,28 @@ public sealed class MainWindowViewModel : Observable
 
     public bool HasShow => _showDirectory is not null && _writesEnabled;
 
+    public bool HasOverlaps
+    {
+        get => _hasOverlaps;
+        private set
+        {
+            if (Set(ref _hasOverlaps, value))
+            {
+                ExportOverlapsCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool OverlapsOpen
+    {
+        get => _overlapsOpen;
+        set => Set(ref _overlapsOpen, value);
+    }
+
+    public ObservableCollection<OverlapItemView> OverlapItems { get; } = [];
+
+    public RelayCommand ExportOverlapsCommand { get; }
+
     public bool HasSelection => _selected is not null;
 
     public bool IsSpeechSelected => _selected is { Cue.Kind: CueKind.Speech };
@@ -555,6 +581,7 @@ public sealed class MainWindowViewModel : Observable
         {
             Status = ex.Message;
             RaiseTitles();
+            LoadOverlaps();
             return;
         }
 
@@ -574,6 +601,124 @@ public sealed class MainWindowViewModel : Observable
         {
             OpenVideo(video);
         }
+
+        LoadOverlaps();
+    }
+
+    private void LoadOverlaps()
+    {
+        OverlapItems.Clear();
+        OverlapsOpen = false;
+        HasOverlaps = false;
+        if (_showDirectory is null)
+        {
+            return;
+        }
+
+        var loaded = _overlapStore.Load(_showDirectory);
+        if (loaded.Error is not null)
+        {
+            Status = loaded.Error;
+            return;
+        }
+
+        if (loaded.Items.Count == 0)
+        {
+            return;
+        }
+
+        var saved = _overlapStore.ReadState(_showDirectory);
+        var choices = OverlapSpeakerChoices();
+        foreach (var item in loaded.Items)
+        {
+            var match = MatchOverlap(item);
+            var view = new OverlapItemView(
+                item,
+                match is not null,
+                choices,
+                () => JumpToOverlap(item),
+                PlayOverlapChange,
+                PersistOverlaps);
+            if (saved.TryGetValue(OverlapReview.Key(item.CueStart, item.CueEnd), out var review))
+            {
+                view.Restore(review, choices);
+            }
+
+            OverlapItems.Add(view);
+        }
+
+        HasOverlaps = true;
+    }
+
+    private IReadOnlyList<string> OverlapSpeakerChoices()
+    {
+        var names = new List<string> { "", "both" };
+        foreach (var name in Speakers)
+        {
+            if (!names.Contains(name, StringComparer.Ordinal))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
+    private CueRow? MatchOverlap(OverlapItem item) =>
+        Rows.FirstOrDefault(row =>
+            AssClock.SameInstant(row.Cue.DisplayStart, item.CueStart)
+            && AssClock.SameInstant(row.Cue.DisplayEnd, item.CueEnd));
+
+    private void JumpToOverlap(OverlapItem item)
+    {
+        var row = MatchOverlap(item);
+        if (row is null)
+        {
+            Status = "No cue matches " + item.CueStart + ".";
+            return;
+        }
+
+        ActivateRow(row);
+    }
+
+    private void PlayOverlapChange(string changeTime)
+    {
+        if (!HasVideo)
+        {
+            Status = "Open a video before playing an overlap.";
+            return;
+        }
+
+        RequestSeek(OverlapExport.PlaySeconds(changeTime));
+    }
+
+    private void PersistOverlaps()
+    {
+        if (_showDirectory is null)
+        {
+            return;
+        }
+
+        _overlapStore.WriteState(_showDirectory, OverlapItems.Select(item => item.ToReview()));
+    }
+
+    private void ExportOverlaps()
+    {
+        if (_showDirectory is null || !HasOverlaps)
+        {
+            return;
+        }
+
+        var reviews = OverlapItems.ToDictionary(
+            item => OverlapReview.Key(item.Item.CueStart, item.Item.CueEnd),
+            item => item.ToReview());
+        var path = _overlapStore.WriteExport(
+            _showDirectory,
+            OverlapItems.Select(item => item.Item).ToArray(),
+            reviews);
+        var reviewed = reviews.Values.Count(review => review.IsReviewed);
+        Status = $"Wrote {reviewed} reviewed overlaps to {OverlapReviewStore.ExportPath}.";
+        _ = path;
     }
 
     public void OpenAss(string path)

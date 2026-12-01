@@ -2063,6 +2063,186 @@ public class ReviewTests
         Assert.DoesNotContain(new string('b', 80), previous);
     }
 
+    [Fact]
+    public void OverlapRowsGroupDisagreeingChangesAndExportOnlyReviewedItems()
+    {
+        var rows = OverlapReviewStoreRows();
+        var items = OverlapGrouping.Group(rows);
+        var first = items[0];
+        Assert.Equal("0:34:19.04", first.CueStart);
+        Assert.Equal(2, first.Changes.Count);
+        Assert.Equal(["bankonly", "sameshow"], first.Changes.Select(change => change.SourceMode));
+        Assert.Equal(AssClock.ToSeconds("0:34:19.92") - 1, OverlapExport.PlaySeconds(first.Changes[0].ChangeTime), 3);
+
+        var disagree = items.Single(item => item.CueStart == "2:14:34.42");
+        Assert.Equal(2, disagree.Changes.Count);
+        Assert.Equal("Yanase Reia", disagree.Changes[0].From);
+        Assert.Equal("Toyonaga Aki", disagree.Changes[1].From);
+
+        var reviews = new Dictionary<string, OverlapReview>
+        {
+            [OverlapReview.Key(first.CueStart, first.CueEnd)] = new(
+                first.CueStart,
+                first.CueEnd,
+                "real_overlap",
+                "Toyonaga Aki",
+                "no",
+                ""),
+        };
+        var tsv = OverlapExport.Tsv(items, reviews);
+        Assert.Equal(
+            """
+            cue_start	cue_end	change_time	second_voice	source_modes	verdict	line_speaker	stack_sub	note
+            0:34:19.04	0:34:21.16	0:34:19.92	Ishibashi Ibuki->Toyonaga Aki	bankonly,sameshow	real_overlap	Toyonaga Aki	no	
+
+            """.Replace("\r\n", "\n", StringComparison.Ordinal),
+            tsv);
+
+        var piped = OverlapExport.Tsv(
+            [disagree],
+            new Dictionary<string, OverlapReview>
+            {
+                [OverlapReview.Key(disagree.CueStart, disagree.CueEnd)] = new(
+                    disagree.CueStart,
+                    disagree.CueEnd,
+                    "speaker_change",
+                    "both",
+                    "yes",
+                    "handoff"),
+            });
+        Assert.Contains("2:14:35.74 | 2:14:37.11", piped);
+        Assert.Contains("Toyonaga Aki", piped);
+        Assert.DoesNotContain("Toyonaga Aki | ", piped);
+        Assert.Contains("bankonly,sameshow", piped);
+        Assert.Contains("speaker_change", piped);
+        Assert.Contains("both", piped);
+        Assert.DoesNotContain("0:34:19.04", piped);
+    }
+
+    [Fact]
+    public void OverlapsFileDoesNotChangeTheReviewExport()
+    {
+        var plain = CopySample();
+        var withOverlaps = CopySample();
+        File.WriteAllText(Path.Combine(withOverlaps, OverlapReviewStore.FileName), OverlapSampleTsv());
+
+        var left = OpenView(directory: plain).View;
+        var right = OpenView(directory: withOverlaps).View;
+        Assert.False(left.HasOverlaps);
+        Assert.False(left.OverlapsOpen);
+        Assert.True(right.HasOverlaps);
+        Assert.False(right.OverlapsOpen);
+        Assert.NotEmpty(right.OverlapItems);
+
+        left.Selected = left.Rows[0];
+        right.Selected = right.Rows[0];
+        left.ConfirmCommand.Execute(null);
+        right.ConfirmCommand.Execute(null);
+        left.Selected = left.Rows[3];
+        right.Selected = right.Rows[3];
+        left.EditorText = "Changed line";
+        right.EditorText = "Changed line";
+        left.SetTextCommand.Execute(null);
+        right.SetTextCommand.Execute(null);
+
+        Assert.Equal(NormalizeExport(plain), NormalizeExport(withOverlaps));
+        Assert.False(File.Exists(Path.Combine(plain, OverlapReviewStore.ExportPath)));
+    }
+
+    [Fact]
+    public void OverlapReviewJumpsToTheCueAndPlaysOneSecondEarly()
+    {
+        var directory = CopySample();
+        File.WriteAllText(
+            Path.Combine(directory, "diarization", OverlapReviewStore.FileName),
+            """
+            cue_start	cue_end	segment	text	ja_text	main_speaker	main_confidence	second_voice	change_from	change_to	change_time	conf	margin	sl	sr	n_cands	source_mode	cat
+            0:00:01.00	0:00:03.20	intro	Hello	こんにちは	Kokoha Eguchi	medium	Yuka Akiyoshi	Kokoha Eguchi	Yuka Akiyoshi	0:00:02.50	0.5	0.1	0.5	0.4	1	bankonly	clean
+
+            """);
+        var clock = new FakeClock { PositionSeconds = 9, DurationSeconds = 12 };
+        var view = OpenView(clock, directory: directory).View;
+        Assert.True(view.HasOverlaps);
+        Assert.False(view.OverlapsOpen);
+        var item = Assert.Single(view.OverlapItems);
+        Assert.True(item.CanJump);
+
+        item.JumpCommand.Execute(null);
+        Assert.Equal("0:00:01.00", view.Selected!.Cue.Identity);
+        Assert.Equal(1.0, clock.Seeks[^1], 3);
+
+        item.Changes[0].PlayCommand.Execute(null);
+        Assert.Equal(1.5, clock.Seeks[^1], 3);
+
+        item.Verdict = "real_overlap";
+        item.LineSpeaker = "Yuka Akiyoshi";
+        item.StackSub = "no";
+        view.ExportOverlapsCommand.Execute(null);
+        var exported = File.ReadAllText(Path.Combine(directory, OverlapReviewStore.ExportPath));
+        Assert.Contains("real_overlap", exported);
+        Assert.Contains("Yuka Akiyoshi", exported);
+        Assert.Contains("\tno\t", exported);
+
+        var again = OpenView(directory: directory).View;
+        var restored = Assert.Single(again.OverlapItems);
+        Assert.Equal("real_overlap", restored.Verdict);
+        Assert.Equal("Yuka Akiyoshi", restored.LineSpeaker);
+        Assert.Equal("no", restored.StackSub);
+        Assert.False(again.OverlapsOpen);
+    }
+
+    private static string OverlapSampleTsv()
+    {
+        var upload = Path.Combine(
+            "/home/ubuntu/.cursor/projects/agent-repos-hkt-ass-review-ui/uploads",
+            "possible_overlaps_f26c.tsv");
+        if (File.Exists(upload))
+        {
+            return File.ReadAllText(upload);
+        }
+
+        return """
+            cue_start	cue_end	segment	text	ja_text	main_speaker	main_confidence	second_voice	change_from	change_to	change_time	conf	margin	sl	sr	n_cands	source_mode	cat
+            0:34:19.04	0:34:21.16	intro	and you all think those slip-ups are cute,	抜けてるところをね、可愛いと思ってくれる	unsure	unsure	Ishibashi Ibuki->Toyonaga Aki	Ishibashi Ibuki	Toyonaga Aki	0:34:19.92	0.518	0.160	0.537	0.518	1	bankonly	clean
+            0:34:19.04	0:34:21.16	intro	and you all think those slip-ups are cute,	抜けてるところをね、可愛いと思ってくれる	unsure	unsure	Ishibashi Ibuki->Toyonaga Aki	Ishibashi Ibuki	Toyonaga Aki	0:34:19.92	0.513	0.155	0.517	0.513	1	sameshow	clean
+            2:14:34.42	2:14:38.96	grad_ep	that B-san thing she always does, and	Bさんのあれがいつもやってるんですけど	Yanase Reia	medium	Toyonaga Aki	Yanase Reia	Toyonaga Aki	2:14:35.74	0.420	0.142	0.655	0.420	2	bankonly	other
+            2:14:34.42	2:14:38.96	grad_ep	that B-san thing she always does, and	Bさんのあれがいつもやってるんですけど	Yanase Reia	medium	Toyonaga Aki	Toyonaga Aki	Yanase Reia	2:14:37.11	0.448	0.172	0.448	0.607	1	sameshow	other
+
+            """;
+    }
+
+    private static IReadOnlyList<OverlapRaw> OverlapReviewStoreRows()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "hkt-overlaps-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, OverlapReviewStore.FileName), OverlapSampleTsv());
+        var loaded = new OverlapReviewStore().Load(directory);
+        Assert.Null(loaded.Error);
+        return loaded.Items.SelectMany(item => item.Changes.Select(change => new OverlapRaw(
+            item.CueStart,
+            item.CueEnd,
+            item.Segment,
+            item.Text,
+            item.JaText,
+            item.MainSpeaker,
+            item.MainConfidence,
+            change.SecondVoice,
+            change.From,
+            change.To,
+            change.ChangeTime,
+            change.SourceMode))).ToArray();
+    }
+
+    private static string NormalizeExport(string directory)
+    {
+        var speaker = File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+        var subtitle = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch));
+        return StripAt(speaker) + "\n---\n" + StripAt(subtitle);
+    }
+
+    private static string StripAt(string json) =>
+        System.Text.RegularExpressions.Regex.Replace(json, "\"at\":\"[^\"]*\"", "\"at\":\"\"");
+
     private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null, string? directory = null)
     {
         directory ??= CopySample();
