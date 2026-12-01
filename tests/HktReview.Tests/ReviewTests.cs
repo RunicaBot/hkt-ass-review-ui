@@ -1689,6 +1689,86 @@ public class ReviewTests
     }
 
     [Fact]
+    public void RightClickUndoesMergeAndDeleteOnSeparateStacks()
+    {
+        var (view, _) = OpenView();
+        view.UndoMerge();
+        Assert.Equal("No merge to undo.", view.Status);
+        view.UndoDelete();
+        Assert.Equal("No delete to undo.", view.Status);
+        Assert.Equal(5, view.Rows.Count);
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch)));
+
+        view.Selected = view.Rows[0];
+        view.ConfirmCommand.Execute(null);
+        Assert.Equal("Kokoha Fujino", view.Rows[0].NameText);
+        Assert.True(view.Rows[0].Reviewed);
+        view.MergeCommand.Execute(null);
+        Assert.Equal(4, view.Rows.Count);
+        Assert.Equal("0:00:05.00", view.Rows[0].End);
+        Assert.Equal("Hello, everyone.", view.Rows[0].Text);
+
+        view.UndoMerge();
+        Assert.Equal(5, view.Rows.Count);
+        Assert.Equal("0:00:03.20", view.Rows[0].End);
+        Assert.Equal("Hello, everyone.", view.Rows[0].Text);
+        Assert.Equal("0:00:03.20", view.Rows[1].Cue.Identity);
+        Assert.Contains("Over here", view.Rows[1].Text);
+        Assert.Equal("Kokoha Fujino", view.Rows[0].NameText);
+        Assert.True(view.Rows[0].Reviewed);
+        Assert.Equal("0:00:01.00", view.Selected!.Cue.Identity);
+
+        view.Selected = view.Rows[4];
+        view.DeleteCommand.Execute(null);
+        view.Selected = view.Rows[3];
+        view.DeleteCommand.Execute(null);
+        Assert.Equal(3, view.Rows.Count);
+        view.UndoDelete();
+        Assert.Contains(view.Rows, row => row.Cue.Identity == "0:00:08.00");
+        Assert.DoesNotContain(view.Rows, row => row.Cue.Identity == "0:00:10.00");
+        view.UndoDelete();
+        Assert.Contains(view.Rows, row => row.Cue.Identity == "0:00:10.00");
+        Assert.Equal(5, view.Rows.Count);
+
+        view.Selected = view.Rows[4];
+        view.DeleteCommand.Execute(null);
+        view.Selected = view.Rows[0];
+        view.MergeCommand.Execute(null);
+        Assert.DoesNotContain(view.Rows, row => row.Cue.Identity == "0:00:10.00");
+        Assert.DoesNotContain(view.Rows, row => row.Cue.Identity == "0:00:03.20");
+        view.UndoMerge();
+        Assert.Contains(view.Rows, row => row.Cue.Identity == "0:00:03.20");
+        Assert.DoesNotContain(view.Rows, row => row.Cue.Identity == "0:00:10.00");
+        view.UndoDelete();
+        Assert.Contains(view.Rows, row => row.Cue.Identity == "0:00:10.00");
+        Assert.Equal(5, view.Rows.Count);
+
+        view.Selected = view.Rows[0];
+        view.MergeCommand.Execute(null);
+        view.Selected = view.Rows.Single(row => row.Cue.Identity == "0:00:01.00");
+        view.DeleteCommand.Execute(null);
+        view.UndoMerge();
+        Assert.Contains(view.Rows, row => row.Cue.Identity == "0:00:03.20");
+        Assert.DoesNotContain(view.Rows, row => row.Cue.Identity == "0:00:01.00");
+        view.UndoDelete();
+        Assert.Contains(view.Rows, row => row.Cue.Identity == "0:00:01.00");
+        Assert.Equal("0:00:03.20", view.Rows.Single(row => row.Cue.Identity == "0:00:01.00").End);
+
+        var directory = view.ShowDirectory!;
+        var history = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitleHistory));
+        Assert.Contains("\"op\":\"undo_merge\"", history);
+        Assert.Contains("\"op\":\"undo_delete\"", history);
+        Assert.DoesNotContain("\"op\":\"merge\"", File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch)));
+        Assert.DoesNotContain("\"op\":\"delete\"", File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch)));
+
+        var reloaded = OpenView(directory: directory).View;
+        Assert.Equal(5, reloaded.Rows.Count);
+        Assert.Equal("0:00:03.20", reloaded.Rows.Single(row => row.Cue.Identity == "0:00:01.00").End);
+        Assert.True(reloaded.Rows[0].Reviewed);
+        Assert.Equal("Kokoha Fujino", reloaded.Rows[0].NameText);
+    }
+
+    [Fact]
     public void RightClickConfirmsAShownNameWithoutAHintAndAHintWhenTheNameIsMember()
     {
         var (view, _) = OpenView();

@@ -1111,6 +1111,66 @@ public sealed class MainWindowViewModel : Observable
         Commit(ReviewEditor.Delete(cue), "delete");
     }
 
+    /// <summary>
+    /// Right-click Merge. Cancels the latest merge that is still in the log.
+    /// A later delete of that cue is a separate action and stays until Delete is undone.
+    /// </summary>
+    public void UndoMerge() => UndoStructural(PatchOpKind.Merge, PatchOpKind.UndoMerge, "merge");
+
+    /// <summary>Right-click Delete. Cancels the latest delete that is still in the log.</summary>
+    public void UndoDelete() => UndoStructural(PatchOpKind.Delete, PatchOpKind.UndoDelete, "delete");
+
+    private void UndoStructural(PatchOpKind kind, PatchOpKind undoKind, string verb)
+    {
+        if (_showDirectory is null || !_writesEnabled)
+        {
+            Status = "Open a show folder before editing.";
+            return;
+        }
+
+        if (_subtitleStale)
+        {
+            Status = _subtitleStaleMessage ?? "Refusing to apply the subtitle patch against this ASS.";
+            return;
+        }
+
+        try
+        {
+            var target = _patches.Read(_showDirectory).LastOrDefault(op => op.Op == kind);
+            if (target is null)
+            {
+                Status = $"No {verb} to undo.";
+                return;
+            }
+
+            if (!Commit(ReviewEditor.Undo(target, undoKind), "undo " + verb))
+            {
+                return;
+            }
+
+            if (Rows.All(row => row.Cue.Identity != target.Start) && target.WithStart is { Length: > 0 } absorbed)
+            {
+                var restored = Rows.FirstOrDefault(row => row.Cue.Identity == absorbed);
+                if (restored is not null)
+                {
+                    Selected = restored;
+                }
+            }
+            else
+            {
+                var primary = Rows.FirstOrDefault(row => row.Cue.Identity == target.Start);
+                if (primary is not null && !ReferenceEquals(Selected, primary))
+                {
+                    Selected = primary;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Status = "The undo was not written. " + ex.Message;
+        }
+    }
+
     private void Insert(bool note)
     {
         if (_showDirectory is null || !_writesEnabled)

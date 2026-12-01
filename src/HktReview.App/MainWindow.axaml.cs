@@ -278,6 +278,23 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnMergePointerPressed(object? sender, PointerPressedEventArgs e) =>
+        UndoOnRightClick(sender, e, _viewModel.UndoMerge);
+
+    private void OnDeletePointerPressed(object? sender, PointerPressedEventArgs e) =>
+        UndoOnRightClick(sender, e, _viewModel.UndoDelete);
+
+    private static void UndoOnRightClick(object? sender, PointerPressedEventArgs e, Action undo)
+    {
+        if (sender is not Button button || !e.GetCurrentPoint(button).Properties.IsRightButtonPressed)
+        {
+            return;
+        }
+
+        undo();
+        e.Handled = true;
+    }
+
     private void OnHintClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: CueRow row })

@@ -7,8 +7,64 @@ namespace HktReview.Domain;
 /// </summary>
 public static class PatchCollapse
 {
+    /// <summary>
+    /// Drops each <c>undo_merge</c> or <c>undo_delete</c> together with the latest
+    /// merge or delete that was still active. The two stacks never cross.
+    /// </summary>
+    public static IReadOnlyList<PatchOp> WithoutUndone(IReadOnlyList<PatchOp> ops)
+    {
+        var merge = new Stack<int>();
+        var delete = new Stack<int>();
+        var dropped = new HashSet<int>();
+        for (var index = 0; index < ops.Count; index++)
+        {
+            switch (ops[index].Op)
+            {
+                case PatchOpKind.Merge:
+                    merge.Push(index);
+                    break;
+                case PatchOpKind.Delete:
+                    delete.Push(index);
+                    break;
+                case PatchOpKind.UndoMerge:
+                    dropped.Add(index);
+                    if (merge.Count > 0)
+                    {
+                        dropped.Add(merge.Pop());
+                    }
+
+                    break;
+                case PatchOpKind.UndoDelete:
+                    dropped.Add(index);
+                    if (delete.Count > 0)
+                    {
+                        dropped.Add(delete.Pop());
+                    }
+
+                    break;
+            }
+        }
+
+        if (dropped.Count == 0)
+        {
+            return ops;
+        }
+
+        var kept = new List<PatchOp>(ops.Count - dropped.Count);
+        for (var index = 0; index < ops.Count; index++)
+        {
+            if (!dropped.Contains(index))
+            {
+                kept.Add(ops[index]);
+            }
+        }
+
+        return kept;
+    }
+
     public static IReadOnlyList<PatchOp> Latest(IReadOnlyList<PatchOp> ops)
     {
+        ops = WithoutUndone(ops).ToList();
         var cueIdByStart = new Dictionary<string, string>(StringComparer.Ordinal);
         var ambiguousStarts = new HashSet<string>(StringComparer.Ordinal);
         foreach (var op in ops)

@@ -132,6 +132,17 @@ public static class ReviewEditor
         }));
     }
 
+    public static EditResult Undo(PatchOp target, PatchOpKind undoKind) =>
+        Done(new PatchOp
+        {
+            Op = undoKind,
+            Start = target.Start,
+            CueId = target.CueId,
+            WithStart = target.WithStart,
+            WithCueId = target.WithCueId,
+            At = Stamp(),
+        });
+
     public static EditResult Delete(EffectiveCue cue) =>
         Done(Id(cue, new PatchOp
         {

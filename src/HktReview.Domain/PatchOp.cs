@@ -115,6 +115,12 @@ public enum PatchOpKind
 
     [JsonStringEnumMemberName("delete_note")]
     DeleteNote,
+
+    [JsonStringEnumMemberName("undo_merge")]
+    UndoMerge,
+
+    [JsonStringEnumMemberName("undo_delete")]
+    UndoDelete,
 }
 
 /// <summary>

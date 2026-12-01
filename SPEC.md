@@ -225,6 +225,8 @@ Fold rules for the cue list:
 
 Displayed list order is displayed start, then original file order. An op whose cue is gone is a warning on the status line (`No cue with cue_id …` or `No cue with start …`). That is the orphan case. It is separate from an ASS hash mismatch, which refuses the whole file.
 
+Right-click on **Merge next** appends `undo_merge` and cancels the latest merge still in the log. Right-click on **Delete** appends `undo_delete` for the latest delete. Each button has its own stack, so undoing a merge never removes a delete. A later edit on the surviving cue, including a delete of that cue, stays in effect: undoing the merge brings the absorbed cue back and leaves the survivor deleted until **Delete** is undone. Speaker decisions stay keyed by cue identity, so a restored cue shows the same speaker decision it had. An undo with an empty stack writes nothing and sets the status line to `No merge to undo.` or `No delete to undo.`
+
 ## Diarizer hints
 
 Optional `possible_overlaps.tsv` sits next to the hints file (the opened folder, otherwise `diarization/`). When that file is absent the overlap review is not shown. When it is present, an **Overlap review** checkbox appears and the panel stays closed until it is checked. Rows that share `cue_start` and `cue_end` are one item. Each distinct detected change stays visible with its `source_mode`. A name already on the cue is not changed by this panel. The subtitle and speaker JSONL files are not written by loading or reviewing overlaps.
