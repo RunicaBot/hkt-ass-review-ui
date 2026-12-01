@@ -77,6 +77,7 @@ public sealed class OverlapReviewStore
                 record.CueEnd,
                 record.Verdict ?? "",
                 record.LineSpeaker ?? "",
+                record.CutOffSpeaker ?? "",
                 record.StackSub ?? "",
                 record.Note ?? "");
             map[OverlapReview.Key(review.CueStart, review.CueEnd)] = review;
@@ -91,6 +92,7 @@ public sealed class OverlapReviewStore
         var lines = reviews
             .Where(review => review.Verdict.Length > 0
                 || review.LineSpeaker.Length > 0
+                || review.CutOffSpeaker.Length > 0
                 || review.StackSub.Length > 0
                 || review.Note.Length > 0)
             .Select(review => JsonSerializer.Serialize(OverlapStateLine.From(review), ReviewJson.Options));
@@ -211,6 +213,9 @@ public sealed class OverlapReviewStore
         [JsonPropertyName("line_speaker")]
         public string? LineSpeaker { get; init; }
 
+        [JsonPropertyName("cut_off_speaker")]
+        public string? CutOffSpeaker { get; init; }
+
         [JsonPropertyName("stack_sub")]
         public string? StackSub { get; init; }
 
@@ -223,6 +228,7 @@ public sealed class OverlapReviewStore
             CueEnd = review.CueEnd,
             Verdict = review.Verdict,
             LineSpeaker = review.LineSpeaker,
+            CutOffSpeaker = review.CutOffSpeaker,
             StackSub = review.StackSub,
             Note = review.Note,
         };

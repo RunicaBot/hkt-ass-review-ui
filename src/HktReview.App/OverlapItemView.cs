@@ -25,6 +25,8 @@ public sealed class OverlapItemView : Observable
     private string _verdict = "";
     private string _lineSpeaker = "";
     private string _otherSpeaker = "";
+    private string _cutOffSpeaker = "";
+    private string _otherCutOff = "";
     private string _stackSub = "";
     private string _note = "";
 
@@ -105,6 +107,30 @@ public sealed class OverlapItemView : Observable
         }
     }
 
+    public string CutOffSpeaker
+    {
+        get => _cutOffSpeaker;
+        set
+        {
+            if (Set(ref _cutOffSpeaker, value ?? ""))
+            {
+                Persist();
+            }
+        }
+    }
+
+    public string OtherCutOff
+    {
+        get => _otherCutOff;
+        set
+        {
+            if (Set(ref _otherCutOff, value ?? ""))
+            {
+                Persist();
+            }
+        }
+    }
+
     public string StackSub
     {
         get => _stackSub;
@@ -132,11 +158,15 @@ public sealed class OverlapItemView : Observable
     public string ExportSpeaker =>
         string.IsNullOrWhiteSpace(OtherSpeaker) ? LineSpeaker.Trim() : OtherSpeaker.Trim();
 
+    public string ExportCutOff =>
+        string.IsNullOrWhiteSpace(OtherCutOff) ? CutOffSpeaker.Trim() : OtherCutOff.Trim();
+
     public OverlapReview ToReview() => new(
         Item.CueStart,
         Item.CueEnd,
         Verdict.Trim(),
         ExportSpeaker,
+        ExportCutOff,
         StackSub.Trim(),
         Note.Trim());
 
@@ -157,12 +187,29 @@ public sealed class OverlapItemView : Observable
             _otherSpeaker = review.LineSpeaker;
         }
 
+        PlaceSpeaker(review.CutOffSpeaker, speakerChoices, out _cutOffSpeaker, out _otherCutOff);
+
         _ready = true;
         Raise(nameof(Verdict));
         Raise(nameof(LineSpeaker));
         Raise(nameof(OtherSpeaker));
+        Raise(nameof(CutOffSpeaker));
+        Raise(nameof(OtherCutOff));
         Raise(nameof(StackSub));
         Raise(nameof(Note));
+    }
+
+    private static void PlaceSpeaker(string value, IReadOnlyList<string> speakerChoices, out string picked, out string other)
+    {
+        if (value == "both" || speakerChoices.Contains(value, StringComparer.Ordinal))
+        {
+            picked = value;
+            other = "";
+            return;
+        }
+
+        picked = "";
+        other = value;
     }
 
     private void Persist()

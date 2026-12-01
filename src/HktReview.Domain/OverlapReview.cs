@@ -30,6 +30,7 @@ public sealed record OverlapReview(
     string CueEnd,
     string Verdict,
     string LineSpeaker,
+    string CutOffSpeaker,
     string StackSub,
     string Note)
 {
@@ -119,7 +120,7 @@ public static class OverlapGrouping
 public static class OverlapExport
 {
     public const string Header =
-        "cue_start\tcue_end\tchange_time\tsecond_voice\tsource_modes\tverdict\tline_speaker\tstack_sub\tnote";
+        "cue_start\tcue_end\tchange_time\tsecond_voice\tsource_modes\tverdict\tline_speaker\tcut_off_speaker\tstack_sub\tnote";
 
     /// <summary>
     /// One row per reviewed item. Unreviewed items are omitted.
@@ -145,6 +146,7 @@ public static class OverlapExport
                 Field(JoinModes(item.Changes.Select(change => change.SourceMode))),
                 Field(review.Verdict),
                 Field(review.LineSpeaker),
+                Field(review.CutOffSpeaker),
                 Field(review.StackSub),
                 Field(review.Note)));
         }

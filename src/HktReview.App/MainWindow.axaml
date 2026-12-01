@@ -114,9 +114,17 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                       <TextBlock Text="Verdict" VerticalAlignment="Center" />
                       <ComboBox ItemsSource="{Binding Verdicts}" SelectedItem="{Binding Verdict}" Width="170" />
-                      <TextBlock Text="Line belongs to" VerticalAlignment="Center" />
-                      <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding LineSpeaker}" Width="180" />
-                      <TextBox Text="{Binding OtherSpeaker}" Watermark="Other member" Width="140" />
+                      <StackPanel>
+                        <TextBlock Text="Line belongs to" />
+                        <TextBlock Text="Who actually said the words in the subtitle" FontSize="11" Foreground="#9E9E9E" />
+                      </StackPanel>
+                      <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding LineSpeaker}" Width="180" VerticalAlignment="Center" />
+                      <TextBox Text="{Binding OtherSpeaker}" Watermark="Other member" Width="140" VerticalAlignment="Center" />
+                      <StackPanel>
+                        <TextBlock Text="Started but cut off" />
+                      </StackPanel>
+                      <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding CutOffSpeaker}" Width="180" VerticalAlignment="Center" />
+                      <TextBox Text="{Binding OtherCutOff}" Watermark="Other member" Width="140" VerticalAlignment="Center" />
                       <TextBlock Text="Stack sub" VerticalAlignment="Center" />
                       <ComboBox ItemsSource="{Binding StackChoices}" SelectedItem="{Binding StackSub}" Width="70" />
                       <TextBox Text="{Binding Note}" Watermark="Note" Width="180" />

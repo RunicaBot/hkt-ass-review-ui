@@ -2166,14 +2166,15 @@ public class ReviewTests
                 first.CueEnd,
                 "real_overlap",
                 "Toyonaga Aki",
+                "",
                 "no",
                 ""),
         };
         var tsv = OverlapExport.Tsv(items, reviews);
         Assert.Equal(
             """
-            cue_start	cue_end	change_time	second_voice	source_modes	verdict	line_speaker	stack_sub	note
-            0:34:19.04	0:34:21.16	0:34:19.92	Ishibashi Ibuki->Toyonaga Aki	bankonly,sameshow	real_overlap	Toyonaga Aki	no	
+            cue_start	cue_end	change_time	second_voice	source_modes	verdict	line_speaker	cut_off_speaker	stack_sub	note
+            0:34:19.04	0:34:21.16	0:34:19.92	Ishibashi Ibuki->Toyonaga Aki	bankonly,sameshow	real_overlap	Toyonaga Aki		no	
 
             """.Replace("\r\n", "\n", StringComparison.Ordinal),
             tsv);
@@ -2187,6 +2188,7 @@ public class ReviewTests
                     disagree.CueEnd,
                     "speaker_change",
                     "both",
+                    "Yanase Reia",
                     "yes",
                     "handoff"),
             });
@@ -2196,6 +2198,7 @@ public class ReviewTests
         Assert.Contains("bankonly,sameshow", piped);
         Assert.Contains("speaker_change", piped);
         Assert.Contains("both", piped);
+        Assert.Contains("\tYanase Reia\t", piped);
         Assert.DoesNotContain("0:34:19.04", piped);
     }
 
@@ -2256,19 +2259,57 @@ public class ReviewTests
 
         item.Verdict = "real_overlap";
         item.LineSpeaker = "Yuka Akiyoshi";
+        item.CutOffSpeaker = "Kokoha Eguchi";
         item.StackSub = "no";
         view.ExportOverlapsCommand.Execute(null);
         var exported = File.ReadAllText(Path.Combine(directory, OverlapReviewStore.ExportPath));
+        Assert.Contains("line_speaker\tcut_off_speaker\tstack_sub", exported);
         Assert.Contains("real_overlap", exported);
-        Assert.Contains("Yuka Akiyoshi", exported);
-        Assert.Contains("\tno\t", exported);
+        Assert.Contains("Yuka Akiyoshi\tKokoha Eguchi\tno", exported);
 
         var again = OpenView(directory: directory).View;
         var restored = Assert.Single(again.OverlapItems);
         Assert.Equal("real_overlap", restored.Verdict);
         Assert.Equal("Yuka Akiyoshi", restored.LineSpeaker);
+        Assert.Equal("Kokoha Eguchi", restored.CutOffSpeaker);
+        Assert.Equal("", restored.OtherCutOff);
         Assert.Equal("no", restored.StackSub);
         Assert.False(again.OverlapsOpen);
+
+        restored.CutOffSpeaker = "";
+        restored.OtherCutOff = "Stagehand";
+        again.ExportOverlapsCommand.Execute(null);
+        var typed = File.ReadAllText(Path.Combine(directory, OverlapReviewStore.ExportPath));
+        Assert.Contains("Yuka Akiyoshi\tStagehand\tno", typed);
+        var typedAgain = OpenView(directory: directory).View;
+        Assert.Equal("Stagehand", Assert.Single(typedAgain.OverlapItems).OtherCutOff);
+        Assert.Equal("", Assert.Single(typedAgain.OverlapItems).CutOffSpeaker);
+    }
+
+    [Fact]
+    public void OldOverlapReviewWithoutCutOffSpeakerLoadsEmpty()
+    {
+        var directory = CopySample();
+        Directory.CreateDirectory(Path.Combine(directory, "review"));
+        File.WriteAllText(
+            Path.Combine(directory, OverlapReviewStore.StatePath),
+            """
+            {"cue_start":"0:00:01.00","cue_end":"0:00:03.20","verdict":"real_overlap","line_speaker":"Yuka Akiyoshi","stack_sub":"no","note":""}
+
+            """);
+        File.WriteAllText(
+            Path.Combine(directory, "diarization", OverlapReviewStore.FileName),
+            """
+            cue_start	cue_end	segment	text	ja_text	main_speaker	main_confidence	second_voice	change_from	change_to	change_time	conf	margin	sl	sr	n_cands	source_mode	cat
+            0:00:01.00	0:00:03.20	intro	Hello	こんにちは	Kokoha Eguchi	medium	Yuka Akiyoshi	Kokoha Eguchi	Yuka Akiyoshi	0:00:02.50	0.5	0.1	0.5	0.4	1	bankonly	clean
+
+            """);
+        var item = Assert.Single(OpenView(directory: directory).View.OverlapItems);
+        Assert.Equal("real_overlap", item.Verdict);
+        Assert.Equal("Yuka Akiyoshi", item.LineSpeaker);
+        Assert.Equal("", item.CutOffSpeaker);
+        Assert.Equal("", item.OtherCutOff);
+        Assert.Equal("no", item.StackSub);
     }
 
     private static string OverlapSampleTsv()
