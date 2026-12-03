@@ -156,7 +156,7 @@ public class ReviewTests
         var cue = cues[0];
         var hint = HintJoin.ForCue(join.ByCanonicalStart, cue);
         var confirm = ReviewEditor.Confirm(cue, hint, soloClean: false);
-        Assert.Equal(SpeakerAction.Confirm, confirm.Decision!.Action);
+        Assert.Equal(new ConfirmSpeaker(), confirm.Decision!.Action);
         Assert.Equal("Kokoha Fujino", confirm.Decision.Name);
         Assert.Equal("Kokoha Fujino", confirm.Decision.Speaker);
         Assert.Equal("0:00:03.20", confirm.Decision.CueEnd);
@@ -174,7 +174,7 @@ public class ReviewTests
         decisions.Append(directory, ReviewEditor.Fix(cues[4], "Yuka Eura", soloClean: true).Decision!);
 
         var latest = SpeakerDecisions.LatestByCue(decisions.Read(directory));
-        Assert.Equal(SpeakerAction.Fix, SpeakerDecisions.ForCue(latest, cues[4].Identity)!.Action);
+        Assert.Equal(new FixedSpeaker(), SpeakerDecisions.ForCue(latest, cues[4].Identity)!.Action);
         Assert.True(SpeakerDecisions.ForCue(latest, cues[4].Identity)!.SoloClean);
         var written = File.ReadAllLines(Path.Combine(directory, ShowPaths.SpeakerDecisions));
         Assert.StartsWith("{\"record\":\"header\"", written[0]);
@@ -1070,7 +1070,7 @@ public class ReviewTests
         Assert.Contains("\"action\":\"confirm\"", history[0]);
         Assert.Contains("\"speaker\":\"Kokoha Fujino\"", history[0]);
         Assert.Equal(before, File.ReadAllBytes(assPath));
-        Assert.Equal(SpeakerAction.Fix, Assert.Single(log.Read(directory)).Action);
+        Assert.Equal(new FixedSpeaker(), Assert.Single(log.Read(directory)).Action);
 
         var patch = Path.Combine(directory, ShowPaths.SubtitlePatch);
         Assert.False(File.Exists(patch));
@@ -1094,7 +1094,7 @@ public class ReviewTests
         var before = SpeakerDecisions.LatestByCue(log.Read(directory));
         Assert.Equal("Sae", before["0:00:01.00"].Speaker);
         Assert.False(before["0:00:01.00"].SoloClean);
-        Assert.Equal(SpeakerAction.Unsure, before["0:00:08.00"].Action);
+        Assert.Equal(new UnsureSpeaker(), before["0:00:08.00"].Action);
         Assert.False(before["0:00:08.00"].SoloClean);
 
         var cue = Only("0:00:08.00", "0:00:10.00", "Member", "Hi");
@@ -1179,7 +1179,7 @@ public class ReviewTests
             Confidence = HintConfidence.High,
         };
         var confirm = ReviewEditor.Confirm(cue, hint, soloClean: true, manifest);
-        Assert.Equal(SpeakerAction.Confirm, confirm.Decision!.Action);
+        Assert.Equal(new ConfirmSpeaker(), confirm.Decision!.Action);
         Assert.Equal("Hiiro Yamano", confirm.Decision.Speaker);
         Assert.Equal("Hiiro", confirm.Decision.SpeakerDisplay);
         Assert.Equal("Hiiro", confirm.Decision.HintWas);
@@ -2164,7 +2164,7 @@ public class ReviewTests
             [OverlapReview.Key(first.CueStart, first.CueEnd)] = new(
                 first.CueStart,
                 first.CueEnd,
-                "real_overlap",
+                new RealOverlap(),
                 "Toyonaga Aki",
                 "",
                 "no",
@@ -2186,7 +2186,7 @@ public class ReviewTests
                 [OverlapReview.Key(disagree.CueStart, disagree.CueEnd)] = new(
                     disagree.CueStart,
                     disagree.CueEnd,
-                    "speaker_change",
+                    new SpeakerChangeOverlap(),
                     "both",
                     "Yanase Reia",
                     "yes",
@@ -2310,6 +2310,61 @@ public class ReviewTests
         Assert.Equal("", item.CutOffSpeaker);
         Assert.Equal("", item.OtherCutOff);
         Assert.Equal("no", item.StackSub);
+    }
+
+    [Fact]
+    public void OverlapVerdictAndUndoKindsKeepTheirWireValues()
+    {
+        Assert.Equal("", OverlapVerdicts.Wire(OverlapVerdicts.Parse(null)));
+        Assert.Equal("", OverlapVerdicts.Wire(new UnreviewedOverlap()));
+        Assert.Equal("real_overlap", OverlapVerdicts.Wire(new RealOverlap()));
+        Assert.Equal("speaker_change", OverlapVerdicts.Wire(new SpeakerChangeOverlap()));
+        Assert.Equal("no_second_voice", OverlapVerdicts.Wire(new NoSecondVoiceOverlap()));
+        Assert.Equal("stage whisper", OverlapVerdicts.Wire(OverlapVerdicts.Parse("stage whisper")));
+        Assert.False(OverlapVerdicts.IsReviewed(OverlapVerdicts.Parse("stage whisper")));
+        Assert.True(OverlapVerdicts.IsReviewed(new RealOverlap()));
+
+        string Verb(StructuralUndo kind) => kind switch
+        {
+            MergeUndo merge => merge.Verb,
+            DeleteUndo delete => delete.Verb,
+        };
+        Assert.Equal("merge", Verb(new MergeUndo()));
+        Assert.Equal(PatchOpKind.Merge, new MergeUndo().Done);
+        Assert.Equal(PatchOpKind.UndoMerge, new MergeUndo().Undo);
+        Assert.Equal("delete", Verb(new DeleteUndo()));
+        Assert.Equal(PatchOpKind.Delete, new DeleteUndo().Done);
+        Assert.Equal(PatchOpKind.UndoDelete, new DeleteUndo().Undo);
+
+        var directory = CopySample();
+        var store = new OverlapReviewStore();
+        store.WriteState(directory, [
+            new OverlapReview("0:00:01.00", "0:00:03.20", OverlapVerdicts.Parse("stage whisper"), "", "", "", ""),
+        ]);
+        var text = File.ReadAllText(Path.Combine(directory, OverlapReviewStore.StatePath));
+        Assert.Contains("\"verdict\":\"stage whisper\"", text);
+        var review = Assert.Single(store.ReadState(directory).Values);
+        Assert.Equal("stage whisper", OverlapVerdicts.Wire(review.Verdict));
+        Assert.False(review.IsReviewed);
+    }
+
+    [Fact]
+    public void SpeakerActionJsonKeepsTheWireNames()
+    {
+        string Json(SpeakerAction action) =>
+            JsonSerializer.Serialize(
+                new SpeakerDecision { Action = action, CueStart = "0:00:01.00" },
+                ReviewJson.Options);
+
+        Assert.Contains("\"action\":\"confirm\"", Json(new ConfirmSpeaker()));
+        Assert.Contains("\"action\":\"fix\"", Json(new FixedSpeaker()));
+        Assert.Contains("\"action\":\"unsure\"", Json(new UnsureSpeaker()));
+        Assert.Contains("\"action\":\"split\"", Json(new SplitSpeaker()));
+
+        var read = JsonSerializer.Deserialize<SpeakerDecision>(
+            """{"action":"split","cue_start":"0:00:01.00"}""",
+            ReviewJson.Options);
+        Assert.Equal(new SplitSpeaker(), read!.Action);
     }
 
     private static string OverlapSampleTsv()

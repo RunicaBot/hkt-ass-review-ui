@@ -59,7 +59,7 @@ public sealed class OverlapReviewStore
     public IReadOnlyDictionary<string, OverlapReview> ReadState(string showDirectory)
     {
         var path = Path.Combine(showDirectory, StatePath);
-        var map = new Dictionary<string, OverlapReview>(StringComparer.Ordinal);
+        Dictionary<string, OverlapReview> map = [with(StringComparer.Ordinal)];
         if (!File.Exists(path))
         {
             return map;
@@ -75,7 +75,7 @@ public sealed class OverlapReviewStore
             var review = new OverlapReview(
                 record.CueStart,
                 record.CueEnd,
-                record.Verdict ?? "",
+                OverlapVerdicts.Parse(record.Verdict),
                 record.LineSpeaker ?? "",
                 record.CutOffSpeaker ?? "",
                 record.StackSub ?? "",
@@ -90,7 +90,7 @@ public sealed class OverlapReviewStore
     {
         var path = Path.Combine(showDirectory, StatePath);
         var lines = reviews
-            .Where(review => review.Verdict.Length > 0
+            .Where(review => OverlapVerdicts.Wire(review.Verdict).Length > 0
                 || review.LineSpeaker.Length > 0
                 || review.CutOffSpeaker.Length > 0
                 || review.StackSub.Length > 0
@@ -138,7 +138,7 @@ public sealed class OverlapReviewStore
         }
 
         var header = lines[0].Split('\t');
-        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> index = [with(StringComparer.Ordinal)];
         for (var column = 0; column < header.Length; column++)
         {
             index[header[column].Trim()] = column;
@@ -226,7 +226,7 @@ public sealed class OverlapReviewStore
         {
             CueStart = review.CueStart,
             CueEnd = review.CueEnd,
-            Verdict = review.Verdict,
+            Verdict = OverlapVerdicts.Wire(review.Verdict),
             LineSpeaker = review.LineSpeaker,
             CutOffSpeaker = review.CutOffSpeaker,
             StackSub = review.StackSub,

@@ -15,7 +15,7 @@ public static class CueFold
         }
 
         var warnings = new List<string>();
-        var spent = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> spent = [with(StringComparer.Ordinal)];
         var nextOrder = cues.Count;
 
         foreach (var op in PatchCollapse.WithoutUndone(ops))

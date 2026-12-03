@@ -31,7 +31,7 @@ public static class SpeakerCatalog
     public static IReadOnlyList<string> PickerEntries(ShowManifest? manifest, IEnumerable<string> cueNames)
     {
         var entries = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
 
         void Add(string? name)
         {

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace HktReview.Domain;
@@ -9,6 +10,7 @@ namespace HktReview.Domain;
 public sealed record SpeakerDecision
 {
     [JsonPropertyName("action")]
+    [JsonConverter(typeof(SpeakerActionJsonConverter))]
     public required SpeakerAction Action { get; init; }
 
     [JsonPropertyName("cue_start")]
@@ -68,20 +70,49 @@ public sealed record SpeakerDecision
     public string? At { get; init; }
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter<SpeakerAction>))]
-public enum SpeakerAction
+public readonly record struct ConfirmSpeaker;
+
+public readonly record struct FixedSpeaker;
+
+public readonly record struct UnsureSpeaker;
+
+public readonly record struct SplitSpeaker;
+
+/// <summary>
+/// Speaker decision kind. <c>speaker_decisions.jsonl</c> still stores
+/// <c>confirm</c>, <c>fix</c>, <c>unsure</c>, or <c>split</c>.
+/// </summary>
+public union SpeakerAction(ConfirmSpeaker, FixedSpeaker, UnsureSpeaker, SplitSpeaker);
+
+public sealed class SpeakerActionJsonConverter : JsonConverter<SpeakerAction>
 {
-    [JsonStringEnumMemberName("confirm")]
-    Confirm,
+    public override SpeakerAction Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            throw new JsonException("Speaker action must be a string.");
+        }
 
-    [JsonStringEnumMemberName("fix")]
-    Fix,
+        return reader.GetString() switch
+        {
+            "confirm" => new ConfirmSpeaker(),
+            "fix" => new FixedSpeaker(),
+            "unsure" => new UnsureSpeaker(),
+            "split" => new SplitSpeaker(),
+            var other => throw new JsonException($"Unknown speaker action '{other}'."),
+        };
+    }
 
-    [JsonStringEnumMemberName("unsure")]
-    Unsure,
-
-    [JsonStringEnumMemberName("split")]
-    Split,
+    public override void Write(Utf8JsonWriter writer, SpeakerAction value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value switch
+        {
+            ConfirmSpeaker => "confirm",
+            FixedSpeaker => "fix",
+            UnsureSpeaker => "unsure",
+            SplitSpeaker => "split",
+        });
+    }
 }
 
 public sealed record SpeakerPart

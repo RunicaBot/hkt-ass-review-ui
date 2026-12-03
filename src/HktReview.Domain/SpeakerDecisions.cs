@@ -4,7 +4,7 @@ public static class SpeakerDecisions
 {
     public static IReadOnlyDictionary<string, SpeakerDecision> LatestByCue(IReadOnlyList<SpeakerDecision> lines)
     {
-        var map = new Dictionary<string, SpeakerDecision>(StringComparer.Ordinal);
+        Dictionary<string, SpeakerDecision> map = [with(StringComparer.Ordinal)];
         foreach (var line in lines)
         {
             map[line.CueStart] = line;

@@ -6,7 +6,7 @@ The contract is [SPEC.md](SPEC.md).
 
 ## Run
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download). Windows and macOS builds pull the matching LibVLC native package when you build on that OS. On Linux, install the shared library and the video-output plugins:
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (11.0.100 or a later 11.0 release). Windows and macOS builds pull the matching LibVLC native package when you build on that OS. On Linux, install the shared library and the video-output plugins:
 
 ```bash
 sudo apt install libvlc-dev vlc-plugin-base vlc-plugin-video-output

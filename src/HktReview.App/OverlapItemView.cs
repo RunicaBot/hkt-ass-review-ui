@@ -164,7 +164,7 @@ public sealed class OverlapItemView : Observable
     public OverlapReview ToReview() => new(
         Item.CueStart,
         Item.CueEnd,
-        Verdict.Trim(),
+        OverlapVerdicts.Parse(Verdict.Trim()),
         ExportSpeaker,
         ExportCutOff,
         StackSub.Trim(),
@@ -173,7 +173,7 @@ public sealed class OverlapItemView : Observable
     public void Restore(OverlapReview review, IReadOnlyList<string> speakerChoices)
     {
         _ready = false;
-        _verdict = review.Verdict;
+        _verdict = OverlapVerdicts.Wire(review.Verdict);
         _stackSub = review.StackSub;
         _note = review.Note;
         if (review.LineSpeaker == "both" || speakerChoices.Contains(review.LineSpeaker, StringComparer.Ordinal))

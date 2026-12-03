@@ -28,13 +28,13 @@ public sealed record OverlapItem(
 public sealed record OverlapReview(
     string CueStart,
     string CueEnd,
-    string Verdict,
+    OverlapVerdict Verdict,
     string LineSpeaker,
     string CutOffSpeaker,
     string StackSub,
     string Note)
 {
-    public bool IsReviewed => Verdict is "real_overlap" or "speaker_change" or "no_second_voice";
+    public bool IsReviewed => OverlapVerdicts.IsReviewed(Verdict);
 
     public static string Key(string cueStart, string cueEnd) => cueStart + "\n" + cueEnd;
 }
@@ -59,7 +59,7 @@ public static class OverlapGrouping
     public static IReadOnlyList<OverlapItem> Group(IReadOnlyList<OverlapRaw> rows)
     {
         var order = new List<string>();
-        var groups = new Dictionary<string, List<OverlapRaw>>(StringComparer.Ordinal);
+        Dictionary<string, List<OverlapRaw>> groups = [with(StringComparer.Ordinal)];
         foreach (var row in rows)
         {
             var key = OverlapReview.Key(row.CueStart, row.CueEnd);
@@ -78,7 +78,7 @@ public static class OverlapGrouping
         {
             var list = groups[key];
             var first = list[0];
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seen = [with(StringComparer.Ordinal)];
             var changes = new List<OverlapChange>();
             foreach (var row in list)
             {
@@ -144,7 +144,7 @@ public static class OverlapExport
                 Field(JoinPiped(item.Changes.Select(change => change.ChangeTime))),
                 Field(JoinPiped(item.Changes.Select(change => change.SecondVoice))),
                 Field(JoinModes(item.Changes.Select(change => change.SourceMode))),
-                Field(review.Verdict),
+                Field(OverlapVerdicts.Wire(review.Verdict)),
                 Field(review.LineSpeaker),
                 Field(review.CutOffSpeaker),
                 Field(review.StackSub),
@@ -168,7 +168,7 @@ public static class OverlapExport
 
     private static IEnumerable<string> Distinct(IEnumerable<string> values)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         foreach (var value in values)
         {
             if (value.Length == 0 || !seen.Add(value))

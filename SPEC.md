@@ -38,8 +38,8 @@ The app writes sibling patch files. The ASS file stays byte-for-byte unchanged. 
 | Piece | Choice |
 | --- | --- |
 | Language | C# |
-| SDK / TFM | .NET 10 (`net10.0`) |
-| UI | Avalonia 11.3 or newer |
+| SDK / TFM | .NET 11 (`net11.0`), C# 15 |
+| UI | Avalonia 12.2 |
 | Video | LibVLCSharp.Avalonia 3.10.x |
 | JSON | `System.Text.Json`, snake_case property names, string enums |
 | Solution | `HktReview.Domain`, `HktReview.IO`, `HktReview.App` |

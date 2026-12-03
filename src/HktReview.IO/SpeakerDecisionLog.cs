@@ -291,7 +291,7 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
 
         var text = File.ReadAllText(path);
         var decisions = new List<SpeakerDecision>();
-        var latest = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> latest = [with(StringComparer.Ordinal)];
         var lineNumber = 0;
         foreach (var line in text.Split('\n'))
         {
@@ -373,13 +373,13 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
 
     private static List<SpeakerDecision> Collapse(IReadOnlyList<SpeakerDecision> lines, IReadOnlyList<string>? cueOrder)
     {
-        var latestAt = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> latestAt = [with(StringComparer.Ordinal)];
         for (var i = 0; i < lines.Count; i++)
         {
             latestAt[lines[i].CueStart] = i;
         }
 
-        var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> rank = [with(StringComparer.Ordinal)];
         if (cueOrder is not null)
         {
             for (var i = 0; i < cueOrder.Count; i++)

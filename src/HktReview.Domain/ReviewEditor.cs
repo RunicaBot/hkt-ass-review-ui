@@ -297,7 +297,7 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("This cue has no hint to confirm.");
         }
 
-        return Speaker(cue, SpeakerAction.Confirm, hint.HintName, soloClean, hint, manifest, textMismatch, note: note);
+        return Speaker(cue, new ConfirmSpeaker(), hint.HintName, soloClean, hint, manifest, textMismatch, note: note);
     }
 
     public static SpeakerEditResult Fix(
@@ -320,7 +320,7 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("Pick a speaker.");
         }
 
-        return Speaker(cue, SpeakerAction.Fix, name.Trim(), soloClean, hint, manifest, textMismatch, guest, note);
+        return Speaker(cue, new FixedSpeaker(), name.Trim(), soloClean, hint, manifest, textMismatch, guest, note);
     }
 
     public static SpeakerEditResult Unsure(EffectiveCue cue, SpeakerHint? hint = null)
@@ -333,7 +333,7 @@ public static class ReviewEditor
         return new SpeakerEditResult(
             new SpeakerDecision
             {
-                Action = SpeakerAction.Unsure,
+                Action = new UnsureSpeaker(),
                 CueStart = cue.Identity,
                 CueId = Blank(cue.CueId),
                 CueEnd = EndOf(cue),
@@ -397,7 +397,7 @@ public static class ReviewEditor
         var second = split.Op.Parts[1];
         var decision = new SpeakerDecision
         {
-            Action = SpeakerAction.Split,
+            Action = new SplitSpeaker(),
             CueStart = cue.Identity,
             CueId = Blank(cue.CueId),
             CueEnd = EndOf(cue),
@@ -452,12 +452,12 @@ public static class ReviewEditor
             return SpeakerEditResult.Fail("Notes do not take a speaker.");
         }
 
-        if (existing.Action == SpeakerAction.Unsure)
+        if (existing.Action is UnsureSpeaker)
         {
             return SpeakerEditResult.Fail("Unsure has no speaker to mark as a seed.");
         }
 
-        if (existing.Action == SpeakerAction.Split)
+        if (existing.Action is SplitSpeaker)
         {
             if (existing.Parts is null || existing.Parts.Count == 0)
             {

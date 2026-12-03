@@ -105,7 +105,7 @@ public partial class SpeakerPicker : UserControl
 
     private void Open()
     {
-        var root = this.GetVisualRoot() as Visual;
+        var root = VisualRoot as Visual;
         var windowWidth = root?.Bounds.Width ?? 1240;
         var names = ReadNames();
         _columns = SpeakerGridLayout.ColumnCount(windowWidth, Math.Max(names.Count, 1));

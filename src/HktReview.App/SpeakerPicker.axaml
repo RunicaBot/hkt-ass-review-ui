@@ -52,7 +52,7 @@
         <DockPanel>
           <TextBox x:Name="FilterBox"
                    DockPanel.Dock="Top"
-                   Watermark="Search speakers"
+                   PlaceholderText="Search speakers"
                    Margin="0,0,0,8" />
           <TextBlock x:Name="EmptyLabel"
                      DockPanel.Dock="Top"

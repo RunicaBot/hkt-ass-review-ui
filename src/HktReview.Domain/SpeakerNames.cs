@@ -73,7 +73,7 @@ public static class SpeakerNames
     /// </summary>
     public static IReadOnlyDictionary<string, string> PickerLabels(ShowManifest? manifest)
     {
-        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> labels = [with(StringComparer.Ordinal)];
         if (manifest is null)
         {
             return labels;

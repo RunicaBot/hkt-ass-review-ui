@@ -65,8 +65,8 @@ public static class PatchCollapse
     public static IReadOnlyList<PatchOp> Latest(IReadOnlyList<PatchOp> ops)
     {
         ops = WithoutUndone(ops).ToList();
-        var cueIdByStart = new Dictionary<string, string>(StringComparer.Ordinal);
-        var ambiguousStarts = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, string> cueIdByStart = [with(StringComparer.Ordinal)];
+        HashSet<string> ambiguousStarts = [with(StringComparer.Ordinal)];
         foreach (var op in ops)
         {
             if (string.IsNullOrEmpty(op.CueId))
@@ -98,8 +98,8 @@ public static class PatchCollapse
         }
 
         var dropped = new HashSet<int>();
-        var latest = new Dictionary<string, int>(StringComparer.Ordinal);
-        var notes = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        Dictionary<string, int> latest = [with(StringComparer.Ordinal)];
+        Dictionary<string, List<int>> notes = [with(StringComparer.Ordinal)];
         for (var index = 0; index < ops.Count; index++)
         {
             var op = ops[index];

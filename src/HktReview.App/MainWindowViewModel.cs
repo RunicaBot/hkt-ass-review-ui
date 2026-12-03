@@ -152,7 +152,7 @@ public sealed class MainWindowViewModel : Observable
 
     public ObservableCollection<string> Speakers { get; } = [];
 
-    public Dictionary<string, string> SpeakerLabels { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> SpeakerLabels { get; } = [with(StringComparer.Ordinal)];
 
     public event EventHandler<CueRow?>? ActiveRowChanged;
 
@@ -1115,12 +1115,12 @@ public sealed class MainWindowViewModel : Observable
     /// Right-click Merge. Cancels the latest merge that is still in the log.
     /// A later delete of that cue is a separate action and stays until Delete is undone.
     /// </summary>
-    public void UndoMerge() => UndoStructural(PatchOpKind.Merge, PatchOpKind.UndoMerge, "merge");
+    public void UndoMerge() => UndoStructural(new MergeUndo());
 
     /// <summary>Right-click Delete. Cancels the latest delete that is still in the log.</summary>
-    public void UndoDelete() => UndoStructural(PatchOpKind.Delete, PatchOpKind.UndoDelete, "delete");
+    public void UndoDelete() => UndoStructural(new DeleteUndo());
 
-    private void UndoStructural(PatchOpKind kind, PatchOpKind undoKind, string verb)
+    private void UndoStructural(StructuralUndo undo)
     {
         if (_showDirectory is null || !_writesEnabled)
         {
@@ -1136,14 +1136,14 @@ public sealed class MainWindowViewModel : Observable
 
         try
         {
-            var target = _patches.Read(_showDirectory).LastOrDefault(op => op.Op == kind);
+            var target = _patches.Read(_showDirectory).LastOrDefault(op => op.Op == undo.Done);
             if (target is null)
             {
-                Status = $"No {verb} to undo.";
+                Status = $"No {undo.Verb} to undo.";
                 return;
             }
 
-            if (!Commit(ReviewEditor.Undo(target, undoKind), "undo " + verb))
+            if (!Commit(ReviewEditor.Undo(target, undo.Undo), "undo " + undo.Verb))
             {
                 return;
             }
@@ -1947,7 +1947,7 @@ public sealed class MainWindowViewModel : Observable
 
     private void ApplyRows(IReadOnlyList<EffectiveCue> cues, string? reselect)
     {
-        var pool = new Dictionary<string, Queue<CueRow>>(Rows.Count);
+        Dictionary<string, Queue<CueRow>> pool = [with(capacity: Rows.Count)];
         foreach (var row in Rows)
         {
             if (!pool.TryGetValue(row.Cue.Identity, out var queue))
@@ -2116,14 +2116,14 @@ public sealed class MainWindowViewModel : Observable
     private void ApplySoloFromRow(CueRow? row)
     {
         var decision = row is null ? null : SpeakerDecisions.ForCue(_decisions, row.Cue.Identity);
-        if (decision?.Action is SpeakerAction.Confirm or SpeakerAction.Fix && !string.IsNullOrWhiteSpace(decision.Name))
+        if (decision?.Action is ConfirmSpeaker or FixedSpeaker && !string.IsNullOrWhiteSpace(decision.Name))
         {
             RememberSpeaker(decision.Name, decision.Guest);
             SetSoloSubject(decision.Name, decision.SoloClean);
             return;
         }
 
-        if (decision?.Action == SpeakerAction.Split && decision.Parts is { Count: > 0 } parts)
+        if (decision?.Action is SplitSpeaker && decision.Parts is { Count: > 0 } parts)
         {
             RememberSpeaker(parts[0].Name, parts[0].Guest);
             SetSoloSubject(parts[0].Name, parts[0].SoloClean);
@@ -2545,11 +2545,10 @@ public sealed class MainWindowViewModel : Observable
         var note = string.IsNullOrWhiteSpace(decision.Note) ? "" : ", note";
         return decision.Action switch
         {
-            SpeakerAction.Confirm => $"confirm {decision.Name}{guest}{cast}{solo}{mismatch}{note}",
-            SpeakerAction.Fix => $"fix {decision.Name}{guest}{cast}{solo}{mismatch}{note}",
-            SpeakerAction.Unsure => "unsure" + mismatch + note,
-            SpeakerAction.Split => "split " + string.Join(" | ", decision.Parts?.Select(part => $"{part.Name}{(part.Guest ? " guest" : "")}{(part.SoloClean ? " solo" : "")}") ?? []) + mismatch + note,
-            _ => decision.Action.ToString() ?? "",
+            ConfirmSpeaker => $"confirm {decision.Name}{guest}{cast}{solo}{mismatch}{note}",
+            FixedSpeaker => $"fix {decision.Name}{guest}{cast}{solo}{mismatch}{note}",
+            UnsureSpeaker => "unsure" + mismatch + note,
+            SplitSpeaker => "split " + string.Join(" | ", decision.Parts?.Select(part => $"{part.Name}{(part.Guest ? " guest" : "")}{(part.SoloClean ? " solo" : "")}") ?? []) + mismatch + note,
         };
     }
 

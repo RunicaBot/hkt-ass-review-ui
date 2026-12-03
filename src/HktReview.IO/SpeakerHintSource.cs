@@ -121,7 +121,7 @@ public sealed class SpeakerHintSource : ISpeakerHintSource
         }
 
         var header = lines[0].Split('\t');
-        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> index = [with(StringComparer.Ordinal)];
         for (var column = 0; column < header.Length; column++)
         {
             index[header[column].Trim()] = column;

@@ -119,15 +119,15 @@
                         <TextBlock Text="Who actually said the words in the subtitle" FontSize="11" Foreground="#9E9E9E" />
                       </StackPanel>
                       <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding LineSpeaker}" Width="180" VerticalAlignment="Center" />
-                      <TextBox Text="{Binding OtherSpeaker}" Watermark="Other member" Width="140" VerticalAlignment="Center" />
+                      <TextBox Text="{Binding OtherSpeaker}" PlaceholderText="Other member" Width="140" VerticalAlignment="Center" />
                       <StackPanel>
                         <TextBlock Text="Started but cut off" />
                       </StackPanel>
                       <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding CutOffSpeaker}" Width="180" VerticalAlignment="Center" />
-                      <TextBox Text="{Binding OtherCutOff}" Watermark="Other member" Width="140" VerticalAlignment="Center" />
+                      <TextBox Text="{Binding OtherCutOff}" PlaceholderText="Other member" Width="140" VerticalAlignment="Center" />
                       <TextBlock Text="Stack sub" VerticalAlignment="Center" />
                       <ComboBox ItemsSource="{Binding StackChoices}" SelectedItem="{Binding StackSub}" Width="70" />
-                      <TextBox Text="{Binding Note}" Watermark="Note" Width="180" />
+                      <TextBox Text="{Binding Note}" PlaceholderText="Note" Width="180" />
                     </StackPanel>
                   </StackPanel>
                 </Border>
@@ -208,7 +208,7 @@
     </DockPanel>
 
     <StackPanel Grid.Row="5" Spacing="6" Margin="0,0,0,8">
-      <TextBox Text="{Binding EditorText}" AcceptsReturn="True" MinHeight="44" Watermark="Raw ASS text, override tags included" />
+      <TextBox Text="{Binding EditorText}" AcceptsReturn="True" MinHeight="44" PlaceholderText="Raw ASS text, override tags included" />
       <WrapPanel>
         <Button Content="Set text" Command="{Binding SetTextCommand}" Margin="0,0,6,6" />
         <Button Content="Set in" Command="{Binding SetInCommand}" Margin="0,0,6,6" />
@@ -235,7 +235,7 @@
         <StackPanel Grid.Column="0" Margin="0,0,8,0">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="Line note → Subtitleist" VerticalAlignment="Center" Margin="0,0,6,0" />
-            <TextBox Text="{Binding LineNoteText}" Watermark="check audio: …" Width="240" Margin="0,0,6,0" />
+            <TextBox Text="{Binding LineNoteText}" PlaceholderText="check audio: …" Width="240" Margin="0,0,6,0" />
             <Button Content="{Binding LineNoteButton}" Command="{Binding AddLineNoteCommand}" />
           </StackPanel>
           <ItemsControl ItemsSource="{Binding LineNotes}" Margin="0,4,0,0">
@@ -253,7 +253,7 @@
         <StackPanel Grid.Column="1">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="Speaker note → Diarizer" VerticalAlignment="Center" Margin="12,0,6,0" />
-            <TextBox Text="{Binding SpeakerNoteText}" Watermark="who is speaking" Width="220" Margin="0,0,6,0" />
+            <TextBox Text="{Binding SpeakerNoteText}" PlaceholderText="who is speaking" Width="220" Margin="0,0,6,0" />
             <Button Content="Save speaker note" Command="{Binding SaveSpeakerNoteCommand}" />
           </StackPanel>
           <ItemsControl ItemsSource="{Binding SpeakerNotes}" Margin="12,4,0,0">
@@ -271,14 +271,14 @@
       </Grid>
       <WrapPanel IsVisible="{Binding IsSpeechSelected}">
         <app:SpeakerPicker x:Name="SpeakerMenu" ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding SelectedSpeaker}" Watermark="Speaker" Margin="0,0,6,6" />
-        <TextBox Text="{Binding GuestText}" Watermark="Guest name" Width="140" Margin="0,0,6,6" />
+        <TextBox Text="{Binding GuestText}" PlaceholderText="Guest name" Width="140" Margin="0,0,6,6" />
         <CheckBox Content="solo clean (S)" IsChecked="{Binding SoloClean}" IsEnabled="{Binding SoloEnabled}" Margin="0,0,10,6" VerticalAlignment="Center" />
         <Button Content="Confirm hint (C)" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
         <Button Content="Fix speaker" Command="{Binding FixCommand}" Margin="0,0,6,6" />
         <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,6,6" />
         <Button Content="Text mismatch (M)" Command="{Binding TextMismatchCommand}" Margin="0,0,12,6" />
         <app:SpeakerPicker ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding Part2Speaker}" Watermark="Split part 2" MinWidth="180" Margin="0,0,6,6" />
-        <TextBox Text="{Binding Part2Text}" Watermark="Part 2 text" Width="160" Margin="0,0,6,6" />
+        <TextBox Text="{Binding Part2Text}" PlaceholderText="Part 2 text" Width="160" Margin="0,0,6,6" />
         <CheckBox Content="part 2 solo" IsChecked="{Binding Part2Solo}" Margin="0,0,10,6" VerticalAlignment="Center" />
         <Button Content="Split speakers" Command="{Binding SplitSpeakersCommand}" Margin="0,0,6,6" />
       </WrapPanel>

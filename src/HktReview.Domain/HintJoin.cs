@@ -4,7 +4,7 @@ public static class HintJoin
 {
     public static HintJoinResult Index(IReadOnlyList<SpeakerHint> hints, IReadOnlyList<EffectiveCue> cues)
     {
-        var map = new Dictionary<string, SpeakerHint>(StringComparer.Ordinal);
+        Dictionary<string, SpeakerHint> map = [with(StringComparer.Ordinal)];
         var duplicates = 0;
         var unreadable = 0;
         foreach (var hint in hints)
@@ -22,7 +22,7 @@ public static class HintJoin
             }
         }
 
-        var used = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> used = [with(StringComparer.Ordinal)];
         foreach (var cue in cues)
         {
             if (AssClock.TryParse(cue.Identity, out var centiseconds))
