@@ -74,6 +74,8 @@
         <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <CheckBox Content="Overlap review" IsVisible="{Binding HasOverlaps}" IsChecked="{Binding OverlapsOpen}" VerticalAlignment="Center" Margin="12,0,0,0" />
+        <CheckBox Content="I checked every line" IsChecked="{Binding CheckedEveryLine}" ToolTip.Tip="Sets coverage_mode to full for this export. Leave it off for a partial pass. The app does not infer this." VerticalAlignment="Center" Margin="12,0,0,0" />
+        <Button Content="Export review" Command="{Binding ExportReviewCommand}" />
       </StackPanel>
     <Border DockPanel.Dock="Bottom"
             IsVisible="{Binding OverlapsOpen}"

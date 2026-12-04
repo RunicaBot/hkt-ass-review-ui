@@ -37,4 +37,11 @@ public static class ShowPaths
 
     /// <summary>Rotating LibVLC and transport trace. Not an apply file.</summary>
     public const string PlayerTrace = "review/player_trace.log";
+
+    /// <summary>Cue ids the reviewer selected. Not an apply file.</summary>
+    public const string ReviewViews = "review/review_views.jsonl";
+
+    public const string ReviewSummary = "review/review_summary.json";
+
+    public const string ReviewLines = "review/review_lines.tsv";
 }

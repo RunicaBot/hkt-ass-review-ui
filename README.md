@@ -1,6 +1,6 @@
 # hkt-ass-review-ui
 
-Local review UI for one HKT48 show. Open a feedback pack and a LOD video, play on the same clock as the English ASS, and edit cues. The ASS file stays unchanged. Both exports share one header (`show_id`, ASS path and SHA-256, hints path and SHA-256). Apply `review/review_decisions.jsonl` (collapsed subtitle ops) and join `review/speaker_decisions.jsonl` (one decision per cue). The matching `.history.jsonl` files are the raw logs. Both live in `review/`.
+Local review UI for one HKT48 show. Open a feedback pack and a LOD video, play on the same clock as the English ASS, and edit cues. The ASS file stays unchanged. Both exports share one header (`show_id`, ASS path and SHA-256, hints path and SHA-256). Apply `review/review_decisions.jsonl` (collapsed subtitle ops) and join `review/speaker_decisions.jsonl` (one decision per cue). The matching `.history.jsonl` files are the raw logs. Both live in `review/`. **Export review** also writes `review/review_summary.json` and `review/review_lines.tsv` beside them. The checkbox "I checked every line" is the only way `coverage_mode` becomes `full`. Column meanings are in [docs/review-export.md](docs/review-export.md).
 
 The contract is [SPEC.md](SPEC.md).
 

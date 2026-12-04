@@ -68,6 +68,9 @@ The feedback pack is the show workdir. Video is bound from local storage and is 
     review_decisions.history.jsonl   # raw subtitle log; not the file to apply
     speaker_decisions.jsonl          # canonical speaker export; same header, one final line per cue
     speaker_decisions.history.jsonl  # raw speaker log; not the Diarizer join file
+    review_views.jsonl               # cue ids the reviewer selected; not an apply file
+    review_summary.json              # written by Export review; see docs/review-export.md
+    review_lines.tsv                 # one row per final line, plus a delete row; same doc
 ```
 
 `samples/one-show` is a pack with no video and no decision logs.
@@ -115,6 +118,8 @@ An untouched `Member` line (Name is `Member` and that cue has no speaker decisio
 **Hint detail.** Hint name, confidence chip, `runner_up`, `ja_text`, `top_cos`, `margin`, `segment`, and `current_tag`. Clicking the hint name accepts that hint and then selects the next visible cue, whether or not a confidence filter is on. That next cue is the following row in the list on screen, the same step a filtered queue already takes after confirm, fix, or unsure. It does not skip lines that already have a decision, and it does not search the full show for an unreviewed cue. Clicking the rest of the row, or its start, still seeks to that line. A cue with no hint, or a Style `Note` row, does not write a decision. `solo_clean` is a checkbox on confirm, fix, and each split part: this cue is a clean solo the diarizer may use as an enrollment seed. It starts unchecked and is stored only on the speaker log. `text_mismatch` means the speaker is right and the translated text is not what was said. It is not an ASS field.
 
 **Status.** Last append path and any write error. The ASS path keeps a read-only badge.
+
+**Export review.** The cue-list bar has **Export review** and **I checked every line**. The button writes `review/review_summary.json` and `review/review_lines.tsv` and leaves the JSONL logs and `overlaps_review.tsv` alone. The checkbox is the only source of `coverage_mode` (`full` when checked, `partial` when not) and starts unchecked whenever a pack is opened. Selecting a row appends `review/review_views.jsonl`. Formats are in [docs/review-export.md](docs/review-export.md).
 
 Confidence chips: `high` green, `medium` amber, `unsure` red. A cue with no joined hint has no chip.
 
