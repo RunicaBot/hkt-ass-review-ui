@@ -122,6 +122,22 @@ public sealed record ReviewCounts
 
     [JsonPropertyName("deletes")]
     public int Deletes { get; init; }
+
+    /// <summary>Split ops still in effect. One op is two <see cref="Splits"/> rows.</summary>
+    [JsonPropertyName("split_events")]
+    public int SplitEvents { get; init; }
+
+    /// <summary>Merge ops still in effect. The absorbed cue is not its own row, so this matches <see cref="Merges"/>.</summary>
+    [JsonPropertyName("merge_events")]
+    public int MergeEvents { get; init; }
+
+    /// <summary>Insert ops still in effect, including one that was later deleted and is now a delete row.</summary>
+    [JsonPropertyName("insert_events")]
+    public int InsertEvents { get; init; }
+
+    /// <summary>Delete ops still in effect.</summary>
+    [JsonPropertyName("delete_events")]
+    public int DeleteEvents { get; init; }
 }
 
 /// <summary>One TSV row. <see cref="FinalIdx"/> is empty for a deleted original cue.</summary>
@@ -152,15 +168,17 @@ public static class ReviewLineExport
     public const string Header =
         "final_idx\torig_cue_ids\top\tstart\tend\torig_speaker\tfinal_speaker\treviewed\tspeaker_changed\tsolo_clean\tgroup_flag\toverlap_type\tline_speaker\tcut_off_speaker\tstacked_voices\tnote";
 
-    /// <summary>
-    /// True when the cue list draws a check for this line: a speaker decision is stored for its identity.
-    /// </summary>
-    public static bool ShowsSpeakerCheck(EffectiveCue cue, IReadOnlyDictionary<string, SpeakerDecision> decisions) =>
-        SpeakerDecisions.ForCue(decisions, cue.Identity) is not null;
+    /// <summary>The cue-list speaker check. <paramref name="ops"/> supplies splits and inserts.</summary>
+    public static bool ShowsSpeakerCheck(
+        EffectiveCue cue,
+        IReadOnlyDictionary<string, SpeakerDecision> decisions,
+        IReadOnlyList<PatchOp> ops) =>
+        SpeakerCheck.Build(ops, decisions).Shows(cue);
 
     public static ReviewPackage Build(ReviewExportInput input)
     {
         var walk = Walk(input.Source, input.Ops);
+        var checks = SpeakerCheck.Build(input.Ops, input.Decisions);
         var rows = new List<ReviewLine>(input.Cues.Count + 4);
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
         var speechTotal = 0;
@@ -176,7 +194,7 @@ public static class ReviewLineExport
                 liveIds.Add(slot.CueId);
             }
 
-            var row = Line(input, cue, slot, index.ToString(CultureInfo.InvariantCulture));
+            var row = Line(input, checks, cue, slot, index.ToString(CultureInfo.InvariantCulture));
             rows.Add(row);
             if (cue.Kind == CueKind.Speech)
             {
@@ -195,7 +213,7 @@ public static class ReviewLineExport
         foreach (var slot in walk.Slots.Where(slot => slot.Removed && slot.Op == "delete" && !liveIds.Contains(slot.CueId))
                      .OrderBy(slot => slot.SourceIndex))
         {
-            rows.Add(Line(input, cue: null, slot, ""));
+            rows.Add(Line(input, checks, cue: null, slot, ""));
         }
 
         var members = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -216,6 +234,7 @@ public static class ReviewLineExport
         }
 
         var reviewed = rows.Count(row => row.Reviewed == 1);
+        var untouched = rows.Count(row => row.Reviewed == 0 && row.Op != "delete");
         var speechUnreviewed = speechTotal - speechReviewed;
         var allSpeech = speechUnreviewed == 0;
         var summary = new ReviewSummary
@@ -240,14 +259,18 @@ public static class ReviewLineExport
             {
                 LinesTotal = rows.Count,
                 LinesReviewed = reviewed,
-                LinesUntouched = rows.Count - reviewed,
+                LinesUntouched = untouched,
                 SpeakerChanges = rows.Count(row => row.SpeakerChanged == 1),
                 SoloCleanTicks = rows.Count(row => row.SoloClean == 1),
                 OverlapsMarked = rows.Count(row => row.OverlapType is "real_overlap" or "speaker_change" or "no_second_voice"),
-                Splits = walk.Splits,
-                Merges = walk.Merges,
-                Inserts = walk.Inserts,
-                Deletes = walk.Deletes,
+                Splits = rows.Count(row => row.Op == "split"),
+                Merges = rows.Count(row => row.Op == "merge"),
+                Inserts = rows.Count(row => row.Op == "insert"),
+                Deletes = rows.Count(row => row.Op == "delete"),
+                SplitEvents = walk.Splits,
+                MergeEvents = walk.Merges,
+                InsertEvents = walk.Inserts,
+                DeleteEvents = walk.Deletes,
             },
             PerMemberFinalLineCounts = ordered,
         };
@@ -281,7 +304,12 @@ public static class ReviewLineExport
         return builder.ToString();
     }
 
-    private static ReviewLine Line(ReviewExportInput input, EffectiveCue? cue, Slot slot, string finalIdx)
+    private static ReviewLine Line(
+        ReviewExportInput input,
+        SpeakerCheck checks,
+        EffectiveCue? cue,
+        Slot slot,
+        string finalIdx)
     {
         var decision = cue is null ? null : DecisionFor(input.Decisions, cue, slot);
         var op = slot.Op;
@@ -290,7 +318,7 @@ public static class ReviewLineExport
             op = "edit";
         }
 
-        var reviewed = cue is not null && ShowsSpeakerCheck(cue, input.Decisions);
+        var reviewed = cue is not null && checks.Shows(cue);
         var finalSpeaker = cue?.Name.Trim() ?? "";
         var origSpeaker = slot.OrigSpeaker.Trim();
         var changed = origSpeaker.Length > 0

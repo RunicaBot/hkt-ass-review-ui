@@ -9,9 +9,15 @@
 
 The zip holds those files (the overlaps TSV only when it was written) plus `review_decisions.jsonl`, `review_decisions.history.jsonl`, `speaker_decisions.jsonl`, and `overlaps_review.jsonl` when that file is already on disk. Entries are the file names, not a `review/` folder. N starts at 1. Any zip already in `review/` whose name ends in `_review<N>_<YYYYMMDD>.zip` counts, including a different date, and the new file uses the next N. A file that is already there is not replaced. The status line shows the zip's path.
 
-`<show-id>` is `show.json` `id`, or the folder name when the id is empty. Characters that cannot appear in a file name become `_`.
+`<show-id>` is `show.json` `id` when that field is set, otherwise the pack folder name (`250322` for a folder of that name). The same string is `show_id` in the summary and the prefix of the zip. Characters that cannot appear in a file name become `_`.
 
-`reviewed` is the speaker check in the unnamed column between Name and Text. That check is drawn when a speaker decision is stored for the cue's identity (`confirm`, `fix`, `unsure`, or `split`). Selecting a line, retiming it, or editing its text does not draw the check and does not set `reviewed`. The app does not write `review_views.jsonl`. An older copy of that file is ignored.
+`reviewed` is the speaker check in the unnamed column between Name and Text. The check is drawn when any of these is true:
+
+- a speaker decision matches this cue's identity, its displayed start, or its cue id (so a retime does not drop a decision that was stored on the other of those two times, and a merge survivor keeps a decision that was stored on an absorbed cue)
+- the row is either half of a split
+- the row is an insert with a speaker name
+
+Selecting a line, or editing only its text or time, does not draw the check. An original ASS line with no speaker decision and no split or insert stays unchecked. The app does not write `review_views.jsonl`. An older copy of that file is ignored.
 
 A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the list, so its row has `reviewed` 0 and is not a speech line or a non-speech line.
 
@@ -23,7 +29,7 @@ UTF-8 JSON object.
 
 | Field | Meaning |
 | --- | --- |
-| `show_id` | `show.json` `id`, or empty |
+| `show_id` | `show.json` `id`, or the pack folder name when `id` is absent. Same string as the zip prefix |
 | `source_ass_path` | ASS path relative to the pack, the same path the JSONL header stores |
 | `source_ass_sha256` | SHA-256 of that file |
 | `app_version` | Assembly version, plus `+` and the first 7 hex digits of the git revision when the build embedded one |
@@ -37,13 +43,17 @@ UTF-8 JSON object.
 | `non_speech_lines` | Displayed notes and other non-speech lines. Not part of the coverage figures |
 | `review_number` | The N in the zip name |
 | `zip_name` | The zip file name, without a directory |
-| `counts.lines_total` | TSV rows, including deleted cues and notes |
-| `counts.lines_reviewed` | Rows with `reviewed` 1 |
-| `counts.lines_untouched` | Rows with `reviewed` 0. The two counts add up to `lines_total` |
-| `counts.speaker_changes` | Rows with `speaker_changed` 1 |
-| `counts.solo_clean_ticks` | Rows with `solo_clean` 1 |
-| `counts.overlaps_marked` | Rows whose `overlap_type` is `real_overlap`, `speaker_change`, or `no_second_voice` |
-| `counts.splits` / `merges` / `inserts` / `deletes` | How many of those ops remain after undos. A split is one op and two rows |
+| `counts.lines_total` | TSV data rows, including notes and deletes |
+| `counts.lines_reviewed` | TSV rows with `reviewed` 1 |
+| `counts.lines_untouched` | TSV rows that still have a `final_idx` and `reviewed` 0. Deletes are not included. `lines_reviewed + lines_untouched + deletes` equals `lines_total` |
+| `counts.speaker_changes` | TSV rows with `speaker_changed` 1 |
+| `counts.solo_clean_ticks` | TSV rows with `solo_clean` 1 |
+| `counts.overlaps_marked` | TSV rows whose `overlap_type` is `real_overlap`, `speaker_change`, or `no_second_voice` |
+| `counts.splits` / `merges` / `inserts` / `deletes` | TSV rows with that `op` |
+| `counts.split_events` | Split ops still in effect after undos. One event is two `splits` rows |
+| `counts.merge_events` | Merge ops still in effect. Each leaves one survivor row, so this matches `merges`. The absorbed cue is not a row |
+| `counts.insert_events` | Insert ops still in effect, including an insert that was later deleted. `inserts` counts only rows whose `op` is still `insert` |
+| `counts.delete_events` | Delete ops still in effect. This matches `deletes` |
 | `per_member_final_line_counts` | `{speaker: count}` over rows that still have a `final_idx`. Deletes are not counted |
 
 ## review/review_lines.tsv
@@ -62,7 +72,7 @@ Times are `H:MM:SS.cc` (hours without a leading zero, two-digit minutes, seconds
 | `start`, `end` | Displayed times, or the ASS times on a delete |
 | `orig_speaker` | ASS Name. Empty on an insert. A split piece keeps the parent's ASS name |
 | `final_speaker` | Name on the displayed line. Empty on a delete |
-| `reviewed` | `1` when the cue list shows the speaker check for this line, `0` otherwise. The check is a speaker decision on this cue's identity. A note, a delete, and a speech line with no decision are `0` |
+| `reviewed` | `1` when the cue list shows the speaker check, `0` otherwise. That is a matching speaker decision, either half of a split, or an insert that has a speaker. A note, a delete, and an original line with no decision are `0` |
 | `speaker_changed` | `1` when both speaker cells are non-empty and differ. An insert is `0` |
 | `solo_clean` | `1` when the speaker decision, or the matching split part, has `solo_clean` |
 | `group_flag` | `crowd`, `all`, `multiple`, or `unknown` when the final speaker is that group. Otherwise empty. A delete uses the original speaker |

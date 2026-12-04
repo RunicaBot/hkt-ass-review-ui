@@ -730,7 +730,7 @@ public sealed class MainWindowViewModel : Observable
             Decisions = _decisions,
             Overlaps = OverlapItems.Select(item => item.Item).ToArray(),
             OverlapReviews = reviews,
-            ShowId = header.ShowId ?? "",
+            ShowId = token,
             SourceAssPath = header.AssFile ?? "",
             SourceAssSha256 = header.AssSha256 ?? "",
             AppVersion = AppVersion.Current(),
@@ -1044,7 +1044,7 @@ public sealed class MainWindowViewModel : Observable
             WasRetimed = true,
         };
         var decision = SpeakerDecisions.ForCue(_decisions, source.Identity);
-        var reviewed = decision is not null;
+        var reviewed = SpeakerCheck.Build(_ops, _decisions).Shows(source);
         var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
         _selected.Update(preview, _selected.Hint, reviewed, solo, decision?.TextMismatch == true, decision?.Note);
         SortDisplayedRows();
@@ -2003,11 +2003,13 @@ public sealed class MainWindowViewModel : Observable
         }
 
         var next = new List<CueRow>(cues.Count);
+        var checks = SpeakerCheck.Build(_ops, _decisions);
         foreach (var cue in cues)
         {
             var hint = HintJoin.ForCue(_hintMap, cue);
-            var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity);
-            var reviewed = decision is not null;
+            var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity)
+                ?? SpeakerDecisions.ForCue(_decisions, cue.DisplayStart);
+            var reviewed = checks.Shows(cue);
             var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
             var mismatch = decision?.TextMismatch == true;
             if (pool.TryGetValue(cue.Identity, out var queue) && queue.Count > 0)

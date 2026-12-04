@@ -2452,9 +2452,9 @@ public class ReviewTests
         Assert.Equal("0", rows[2][7]);
         Assert.Equal(["0", "keep"], [rows[3][7], rows[3][2]]);
         Assert.Equal(CueKind.Note, cues[3].Kind);
-        Assert.True(ReviewLineExport.ShowsSpeakerCheck(cues[0], one));
-        Assert.False(ReviewLineExport.ShowsSpeakerCheck(cues[1], one));
-        Assert.False(ReviewLineExport.ShowsSpeakerCheck(cues[3], one));
+        Assert.True(ReviewLineExport.ShowsSpeakerCheck(cues[0], one, ops));
+        Assert.False(ReviewLineExport.ShowsSpeakerCheck(cues[1], one, ops));
+        Assert.False(ReviewLineExport.ShowsSpeakerCheck(cues[3], one, ops));
 
         Assert.Equal("partial", exported.Summary.CoverageMode);
         Assert.Equal(3, exported.Summary.SpeechLinesTotal);
@@ -2538,18 +2538,28 @@ public class ReviewTests
         Assert.DoesNotContain(rows, row => row[1] == "1" && row[2] == "delete");
 
         var counts = exported.Summary.Counts;
+        Assert.Equal("1", parts[0][7]);
+        Assert.Equal("1", parts[1][7]);
+        Assert.Equal("1", inserted[7]);
+        Assert.Equal("0", kept[7]);
         Assert.Equal(6, counts.LinesTotal);
-        Assert.Equal(0, counts.LinesReviewed);
-        Assert.Equal(6, counts.LinesUntouched);
+        Assert.Equal(3, counts.LinesReviewed);
+        Assert.Equal(2, counts.LinesUntouched);
         Assert.Equal(5, exported.Summary.SpeechLinesTotal);
-        Assert.Equal(0, exported.Summary.SpeechLinesReviewed);
+        Assert.Equal(3, exported.Summary.SpeechLinesReviewed);
+        Assert.Equal(2, exported.Summary.SpeechLinesUnreviewed);
         Assert.Equal(0, exported.Summary.NonSpeechLines);
         Assert.Equal("partial", exported.Summary.CoverageMode);
         Assert.Equal(1, counts.SpeakerChanges);
-        Assert.Equal(1, counts.Splits);
+        Assert.Equal(2, counts.Splits);
+        Assert.Equal(1, counts.SplitEvents);
         Assert.Equal(1, counts.Merges);
+        Assert.Equal(1, counts.MergeEvents);
         Assert.Equal(1, counts.Inserts);
+        Assert.Equal(1, counts.InsertEvents);
         Assert.Equal(1, counts.Deletes);
+        Assert.Equal(1, counts.DeleteEvents);
+        AssertCountsMatch(exported);
         Assert.Equal(1, exported.Summary.PerMemberFinalLineCounts["Kokoha Eguchi"]);
         Assert.Equal(1, exported.Summary.PerMemberFinalLineCounts["Yuka Akiyoshi"]);
         Assert.Equal(2, exported.Summary.PerMemberFinalLineCounts["Yuka Eura"]);
@@ -2725,6 +2735,109 @@ public class ReviewTests
         Assert.DoesNotContain("Export overlaps", axaml);
         Assert.DoesNotContain("Export review", axaml);
         Assert.DoesNotContain("review_views.jsonl", File.ReadAllText(Path.Combine(RepoRoot(), "src/HktReview.IO/ShowPaths.cs")));
+    }
+
+    [Fact]
+    public void InsertAndSplitRowsAreReviewedAndAPlainKeepIsNot()
+    {
+        var directory = CopySample();
+        var (view, _) = OpenView(directory: directory);
+        var live = view.Rows.Select(row => row.Cue).ToList();
+        var split = ReviewEditor.Split(live.Single(cue => cue.Identity == "0:00:08.00"), 9, "Yuka Eura", "From the right.");
+        var insert = ReviewEditor.Insert(live, new HashSet<string>(), 12, "Cheer.", "Crowd", note: false);
+        Assert.True(split.Ok);
+        Assert.True(insert.Ok);
+        var log = new SubtitlePatchLog();
+        log.Append(directory, split.Op!);
+        log.Append(directory, insert.Op!);
+
+        var again = OpenView(directory: directory).View;
+        var halves = again.Rows.Where(row => row.Cue.CueId is "3" or "3.1").ToArray();
+        Assert.Equal(2, halves.Length);
+        Assert.All(halves, row =>
+        {
+            Assert.True(row.Reviewed);
+            Assert.Contains("✓", row.ReviewMark);
+        });
+        var created = Assert.Single(again.Rows, row => row.Cue.CueId.StartsWith("insert:", StringComparison.Ordinal));
+        Assert.True(created.Reviewed);
+        Assert.Contains("✓", created.ReviewMark);
+        var untouched = Assert.Single(again.Rows, row => row.Cue.Identity == "0:00:10.00");
+        Assert.False(untouched.Reviewed);
+        Assert.DoesNotContain("✓", untouched.ReviewMark);
+
+        again.SaveAndExportReview();
+        var rows = DataRows(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewLines)));
+        Assert.Equal(2, rows.Count(row => row[2] == "split" && row[7] == "1"));
+        Assert.Equal(1, rows.Count(row => row[2] == "insert" && row[7] == "1"));
+        Assert.Contains(rows, row => row[2] == "keep" && row[1] == "4" && row[7] == "0");
+    }
+
+    [Fact]
+    public void ShowIdFallsBackToTheFolderNameUsedOnTheZip()
+    {
+        var directory = CopySample();
+        var manifestPath = Path.Combine(directory, "show.json");
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        manifest.Remove("id");
+        File.WriteAllText(manifestPath, manifest.ToJsonString());
+        var view = OpenView(directory: directory).View;
+        view.SaveAndExportReview();
+
+        var folder = new DirectoryInfo(directory).Name;
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewSummary)));
+        Assert.Equal(folder, summary.RootElement.GetProperty("show_id").GetString());
+        var zipName = summary.RootElement.GetProperty("zip_name").GetString()!;
+        Assert.StartsWith(folder + "_review1_", zipName);
+        Assert.Equal(Path.Combine(directory, "review", zipName), view.Status);
+    }
+
+    [Fact]
+    public void SummaryCountsMatchTheTsvAndDeletesAreNotUntouched()
+    {
+        var source = new[]
+        {
+            Sample("0:00:01.00", "0:00:03.00", "Kokoha Eguchi", "Hello"),
+            Sample("0:00:04.00", "0:00:06.00", "Kokoha Fujino", "Here"),
+        };
+        var live = CueFold.Apply(source, []).Cues;
+        var inserted = ReviewEditor.Insert(live, new HashSet<string>(), 8, "Cheer.", "Crowd", note: false);
+        Assert.True(inserted.Ok);
+        var withInsert = CueFold.Apply(source, [inserted.Op!]);
+        var created = withInsert.Cues.Single(cue => cue.CueId.StartsWith("insert:", StringComparison.Ordinal));
+        var deleted = ReviewEditor.Delete(created);
+        var ops = new[] { inserted.Op!, deleted.Op! };
+        var cues = CueFold.Apply(source, ops).Cues;
+        var exported = ExportLines(source, ops, cues, new Dictionary<string, SpeakerDecision>());
+        var rows = DataRows(exported.LinesTsv);
+
+        Assert.DoesNotContain(rows, row => row[2] == "insert");
+        Assert.Equal(1, exported.Summary.Counts.InsertEvents);
+        Assert.Equal(0, exported.Summary.Counts.Inserts);
+        Assert.Equal(1, exported.Summary.Counts.Deletes);
+        Assert.Equal(1, exported.Summary.Counts.DeleteEvents);
+        Assert.Equal(2, exported.Summary.Counts.LinesUntouched);
+        Assert.Equal(0, exported.Summary.Counts.LinesReviewed);
+        Assert.Equal(3, exported.Summary.Counts.LinesTotal);
+        Assert.DoesNotContain(rows, row => row[2] == "delete" && row[7] != "0");
+        AssertCountsMatch(exported);
+    }
+
+    private static void AssertCountsMatch(ReviewPackage package)
+    {
+        var rows = DataRows(package.LinesTsv);
+        var counts = package.Summary.Counts;
+        Assert.Equal(rows.Length, counts.LinesTotal);
+        Assert.Equal(rows.Count(row => row[7] == "1"), counts.LinesReviewed);
+        Assert.Equal(rows.Count(row => row[7] == "0" && row[2] != "delete"), counts.LinesUntouched);
+        Assert.Equal(rows.Count(row => row[8] == "1"), counts.SpeakerChanges);
+        Assert.Equal(rows.Count(row => row[9] == "1"), counts.SoloCleanTicks);
+        Assert.Equal(rows.Count(row => row[11] is "real_overlap" or "speaker_change" or "no_second_voice"), counts.OverlapsMarked);
+        Assert.Equal(rows.Count(row => row[2] == "split"), counts.Splits);
+        Assert.Equal(rows.Count(row => row[2] == "merge"), counts.Merges);
+        Assert.Equal(rows.Count(row => row[2] == "insert"), counts.Inserts);
+        Assert.Equal(rows.Count(row => row[2] == "delete"), counts.Deletes);
+        Assert.Equal(counts.LinesReviewed + counts.LinesUntouched + counts.Deletes, counts.LinesTotal);
     }
 
     private static ReviewPackage ExportLines(
