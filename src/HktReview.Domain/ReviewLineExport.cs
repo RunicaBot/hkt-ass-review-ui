@@ -4,10 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace HktReview.Domain;
 
-/// <summary>
-/// Inputs for <see cref="ReviewLineExport"/>. Coverage is whatever the caller
-/// passes in <see cref="ReviewExportInput.CheckedEveryLine"/>. It is never derived.
-/// </summary>
+/// <summary>Inputs for <see cref="ReviewLineExport"/>.</summary>
 public sealed class ReviewExportInput
 {
     public IReadOnlyList<AssCue> Source { get; init; } = [];
@@ -24,14 +21,6 @@ public sealed class ReviewExportInput
     public IReadOnlyDictionary<string, OverlapReview> OverlapReviews { get; init; } =
         new Dictionary<string, OverlapReview>(StringComparer.Ordinal);
 
-    /// <summary>
-    /// Cue ids as <c>id:…</c>, identities as <c>start:…</c>, or either value bare.
-    /// A missing set means nothing was recorded as viewed.
-    /// </summary>
-    public IReadOnlySet<string> Viewed { get; init; } = new HashSet<string>(StringComparer.Ordinal);
-
-    public bool CheckedEveryLine { get; init; }
-
     public string ShowId { get; init; } = "";
 
     public string SourceAssPath { get; init; } = "";
@@ -41,6 +30,11 @@ public sealed class ReviewExportInput
     public string AppVersion { get; init; } = "";
 
     public DateTimeOffset ExportTime { get; init; }
+
+    /// <summary>The N in <c>&lt;show&gt;_reviewN_&lt;date&gt;.zip</c>. The saver assigns it.</summary>
+    public int ReviewNumber { get; init; }
+
+    public string ZipName { get; init; } = "";
 }
 
 public sealed record ReviewPackage(ReviewSummary Summary, string LinesTsv);
@@ -64,6 +58,31 @@ public sealed record ReviewSummary
 
     [JsonPropertyName("coverage_mode")]
     public string CoverageMode { get; init; } = "partial";
+
+    [JsonPropertyName("speech_lines_total")]
+    public int SpeechLinesTotal { get; init; }
+
+    [JsonPropertyName("speech_lines_reviewed")]
+    public int SpeechLinesReviewed { get; init; }
+
+    [JsonPropertyName("speech_lines_unreviewed")]
+    public int SpeechLinesUnreviewed { get; init; }
+
+    [JsonPropertyName("coverage_pct")]
+    public double CoveragePct { get; init; }
+
+    [JsonPropertyName("all_speech_lines_reviewed")]
+    public bool AllSpeechLinesReviewed { get; init; }
+
+    /// <summary>Displayed notes and other non-speech lines. They are not part of <see cref="SpeechLinesTotal"/>.</summary>
+    [JsonPropertyName("non_speech_lines")]
+    public int NonSpeechLines { get; init; }
+
+    [JsonPropertyName("review_number")]
+    public int ReviewNumber { get; init; }
+
+    [JsonPropertyName("zip_name")]
+    public string ZipName { get; init; } = "";
 
     [JsonPropertyName("counts")]
     public required ReviewCounts Counts { get; init; }
@@ -133,11 +152,20 @@ public static class ReviewLineExport
     public const string Header =
         "final_idx\torig_cue_ids\top\tstart\tend\torig_speaker\tfinal_speaker\treviewed\tspeaker_changed\tsolo_clean\tgroup_flag\toverlap_type\tline_speaker\tcut_off_speaker\tstacked_voices\tnote";
 
+    /// <summary>
+    /// True when the cue list draws a check for this line: a speaker decision is stored for its identity.
+    /// </summary>
+    public static bool ShowsSpeakerCheck(EffectiveCue cue, IReadOnlyDictionary<string, SpeakerDecision> decisions) =>
+        SpeakerDecisions.ForCue(decisions, cue.Identity) is not null;
+
     public static ReviewPackage Build(ReviewExportInput input)
     {
         var walk = Walk(input.Source, input.Ops);
         var rows = new List<ReviewLine>(input.Cues.Count + 4);
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
+        var speechTotal = 0;
+        var speechReviewed = 0;
+        var nonSpeech = 0;
         var index = 0;
         foreach (var cue in input.Cues)
         {
@@ -148,7 +176,20 @@ public static class ReviewLineExport
                 liveIds.Add(slot.CueId);
             }
 
-            rows.Add(Line(input, cue, slot, index.ToString(CultureInfo.InvariantCulture)));
+            var row = Line(input, cue, slot, index.ToString(CultureInfo.InvariantCulture));
+            rows.Add(row);
+            if (cue.Kind == CueKind.Speech)
+            {
+                speechTotal++;
+                if (row.Reviewed == 1)
+                {
+                    speechReviewed++;
+                }
+            }
+            else
+            {
+                nonSpeech++;
+            }
         }
 
         foreach (var slot in walk.Slots.Where(slot => slot.Removed && slot.Op == "delete" && !liveIds.Contains(slot.CueId))
@@ -175,6 +216,8 @@ public static class ReviewLineExport
         }
 
         var reviewed = rows.Count(row => row.Reviewed == 1);
+        var speechUnreviewed = speechTotal - speechReviewed;
+        var allSpeech = speechUnreviewed == 0;
         var summary = new ReviewSummary
         {
             ShowId = input.ShowId,
@@ -182,7 +225,17 @@ public static class ReviewLineExport
             SourceAssSha256 = input.SourceAssSha256,
             AppVersion = input.AppVersion,
             ExportTime = input.ExportTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffffK", CultureInfo.InvariantCulture),
-            CoverageMode = input.CheckedEveryLine ? "full" : "partial",
+            CoverageMode = allSpeech ? "full" : "partial",
+            SpeechLinesTotal = speechTotal,
+            SpeechLinesReviewed = speechReviewed,
+            SpeechLinesUnreviewed = speechUnreviewed,
+            CoveragePct = speechTotal == 0
+                ? 100
+                : Math.Round(100d * speechReviewed / speechTotal, 1, MidpointRounding.AwayFromZero),
+            AllSpeechLinesReviewed = allSpeech,
+            NonSpeechLines = nonSpeech,
+            ReviewNumber = input.ReviewNumber,
+            ZipName = input.ZipName,
             Counts = new ReviewCounts
             {
                 LinesTotal = rows.Count,
@@ -237,8 +290,7 @@ public static class ReviewLineExport
             op = "edit";
         }
 
-        var viewed = cue is not null && WasViewed(input.Viewed, slot.CueId, cue.Identity);
-        var reviewed = slot.Touched || decision is not null || viewed;
+        var reviewed = cue is not null && ShowsSpeakerCheck(cue, input.Decisions);
         var finalSpeaker = cue?.Name.Trim() ?? "";
         var origSpeaker = slot.OrigSpeaker.Trim();
         var changed = origSpeaker.Length > 0
@@ -413,35 +465,6 @@ public static class ReviewLineExport
         foreach (var change in item.Changes)
         {
             if (AssClock.TryParse(change.ChangeTime, out var time) && time >= start && time < end)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool WasViewed(IReadOnlySet<string> viewed, string cueId, string identity)
-    {
-        if (viewed.Count == 0)
-        {
-            return false;
-        }
-
-        if (cueId.Length > 0 && (viewed.Contains(cueId) || viewed.Contains("id:" + cueId)))
-        {
-            return true;
-        }
-
-        if (identity.Length > 0 && (viewed.Contains(identity) || viewed.Contains("start:" + identity)))
-        {
-            return true;
-        }
-
-        foreach (var key in viewed)
-        {
-            var start = key.StartsWith("start:", StringComparison.Ordinal) ? key["start:".Length..] : key;
-            if (AssClock.TryParse(start, out _) && AssClock.SameInstant(start, identity))
             {
                 return true;
             }

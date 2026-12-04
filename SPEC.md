@@ -68,9 +68,9 @@ The feedback pack is the show workdir. Video is bound from local storage and is 
     review_decisions.history.jsonl   # raw subtitle log; not the file to apply
     speaker_decisions.jsonl          # canonical speaker export; same header, one final line per cue
     speaker_decisions.history.jsonl  # raw speaker log; not the Diarizer join file
-    review_views.jsonl               # cue ids the reviewer selected; not an apply file
-    review_summary.json              # written by Export review; see docs/review-export.md
+    review_summary.json              # written by Save & export review; see docs/review-export.md
     review_lines.tsv                 # one row per final line, plus a delete row; same doc
+    <show>_review<N>_<YYYYMMDD>.zip  # that save, plus the raw logs; N is never reused
 ```
 
 `samples/one-show` is a pack with no video and no decision logs.
@@ -119,7 +119,7 @@ An untouched `Member` line (Name is `Member` and that cue has no speaker decisio
 
 **Status.** Last append path and any write error. The ASS path keeps a read-only badge.
 
-**Export review.** The cue-list bar has **Export review** and **I checked every line**. The button writes `review/review_summary.json` and `review/review_lines.tsv` and leaves the JSONL logs and `overlaps_review.tsv` alone. The checkbox is the only source of `coverage_mode` (`full` when checked, `partial` when not) and starts unchecked whenever a pack is opened. Selecting a row appends `review/review_views.jsonl`. Formats are in [docs/review-export.md](docs/review-export.md).
+**Save & export review.** The cue-list bar has one button, **Save & export review**. It flushes a held retime, writes `review/review_summary.json` and `review/review_lines.tsv`, and, when `possible_overlaps.tsv` was loaded, also writes `review/overlaps_review.tsv`. It then zips those files with `review_decisions.jsonl`, `review_decisions.history.jsonl`, `speaker_decisions.jsonl`, and `overlaps_review.jsonl` when that file exists. The zip is `<show-id>_review<N>_<YYYYMMDD>.zip` in `review/`. N starts at 1 and skips any earlier review number already in that folder, whatever the date. The status line shows the zip path. `reviewed` in the TSV is 1 only when the cue list shows the speaker check. Notes are counted as `non_speech_lines` and are left out of the speech coverage figures. Formats are in [docs/review-export.md](docs/review-export.md).
 
 Confidence chips: `high` green, `medium` amber, `unsure` red. A cue with no joined hint has no chip.
 

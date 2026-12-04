@@ -18,8 +18,6 @@ public sealed class MainWindowViewModel : Observable
     private readonly SessionStore _sessions;
     private readonly TimeProvider _time;
     private readonly OverlapReviewStore _overlapStore = new();
-    private readonly ReviewViewLog _views = new();
-    private readonly HashSet<string> _viewed = new(StringComparer.Ordinal);
 
     private readonly List<AssCue> _assCues = [];
     private List<PatchOp> _ops = [];
@@ -78,7 +76,6 @@ public sealed class MainWindowViewModel : Observable
     private bool _hasVideo;
     private bool _hasOverlaps;
     private bool _overlapsOpen;
-    private bool _checkedEveryLine;
     private bool _writesEnabled;
     private bool _hintsDisabled;
     private bool _isPlaying;
@@ -146,8 +143,7 @@ public sealed class MainWindowViewModel : Observable
         ShowMediumCommand = new RelayCommand(() => SetQueue(CueQueueMode.Medium));
         ShowUnsureCommand = new RelayCommand(() => SetQueue(CueQueueMode.Unsure));
         ShowSpotCheckCommand = new RelayCommand(() => SetQueue(CueQueueMode.SpotCheck));
-        ExportOverlapsCommand = new RelayCommand(ExportOverlaps, () => HasOverlaps);
-        ExportReviewCommand = new RelayCommand(ExportReview);
+        SaveAndExportReviewCommand = new RelayCommand(SaveAndExportReview);
     }
 
     public ObservableCollection<CueRow> Rows { get; } = [];
@@ -458,11 +454,6 @@ public sealed class MainWindowViewModel : Observable
                 return;
             }
 
-            if (value is not null)
-            {
-                RememberView(value.Cue);
-            }
-
             EditorText = value?.Cue.Text ?? "";
             _editingLineIndex = null;
             LineNoteText = "";
@@ -527,13 +518,7 @@ public sealed class MainWindowViewModel : Observable
     public bool HasOverlaps
     {
         get => _hasOverlaps;
-        private set
-        {
-            if (Set(ref _hasOverlaps, value))
-            {
-                ExportOverlapsCommand.RaiseCanExecuteChanged();
-            }
-        }
+        private set => Set(ref _hasOverlaps, value);
     }
 
     public bool OverlapsOpen
@@ -544,16 +529,7 @@ public sealed class MainWindowViewModel : Observable
 
     public ObservableCollection<OverlapItemView> OverlapItems { get; } = [];
 
-    public RelayCommand ExportOverlapsCommand { get; }
-
-    public RelayCommand ExportReviewCommand { get; }
-
-    /// <summary>Export-only. Unchecked writes coverage_mode partial. Never inferred from the cue list.</summary>
-    public bool CheckedEveryLine
-    {
-        get => _checkedEveryLine;
-        set => Set(ref _checkedEveryLine, value);
-    }
+    public RelayCommand SaveAndExportReviewCommand { get; }
 
     public bool HasSelection => _selected is not null;
 
@@ -720,26 +696,7 @@ public sealed class MainWindowViewModel : Observable
         _overlapStore.WriteState(_showDirectory, OverlapItems.Select(item => item.ToReview()));
     }
 
-    private void ExportOverlaps()
-    {
-        if (_showDirectory is null || !HasOverlaps)
-        {
-            return;
-        }
-
-        var reviews = OverlapItems.ToDictionary(
-            item => OverlapReview.Key(item.Item.CueStart, item.Item.CueEnd),
-            item => item.ToReview());
-        var path = _overlapStore.WriteExport(
-            _showDirectory,
-            OverlapItems.Select(item => item.Item).ToArray(),
-            reviews);
-        var reviewed = reviews.Values.Count(review => review.IsReviewed);
-        Status = $"Wrote {reviewed} reviewed overlaps to {OverlapReviewStore.ExportPath}.";
-        _ = path;
-    }
-
-    public void ExportReview()
+    public void SaveAndExportReview()
     {
         if (_showDirectory is null || _assPath is null)
         {
@@ -747,6 +704,19 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
+        if (_gestureOpen)
+        {
+            CommitRetimeGesture();
+        }
+
+        if (HasOverlaps)
+        {
+            PersistOverlaps();
+        }
+
+        var exportedAt = DateTimeOffset.Now;
+        var token = ReviewBundle.ShowToken(_manifest?.Id, _showDirectory);
+        var zipName = ReviewBundle.NextZipName(_showDirectory, token, exportedAt);
         var header = CurrentExport();
         var reviews = OverlapItems.ToDictionary(
             item => OverlapReview.Key(item.Item.CueStart, item.Item.CueEnd),
@@ -760,78 +730,31 @@ public sealed class MainWindowViewModel : Observable
             Decisions = _decisions,
             Overlaps = OverlapItems.Select(item => item.Item).ToArray(),
             OverlapReviews = reviews,
-            Viewed = _viewed,
-            CheckedEveryLine = _checkedEveryLine,
             ShowId = header.ShowId ?? "",
             SourceAssPath = header.AssFile ?? "",
             SourceAssSha256 = header.AssSha256 ?? "",
             AppVersion = AppVersion.Current(),
-            ExportTime = DateTimeOffset.Now,
+            ExportTime = exportedAt,
+            ReviewNumber = ReviewBundle.NumberOf(zipName),
+            ZipName = zipName,
         });
         try
         {
             ReviewSummaryFiles.Write(_showDirectory, package);
+            if (HasOverlaps)
+            {
+                _overlapStore.WriteExport(
+                    _showDirectory,
+                    OverlapItems.Select(item => item.Item).ToArray(),
+                    reviews);
+            }
+
+            var zipPath = ReviewBundle.WriteZip(_showDirectory, zipName, HasOverlaps);
+            Status = zipPath;
         }
         catch (Exception ex)
         {
             Status = "The review export was not written. " + ex.Message;
-            return;
-        }
-
-        Status = $"Wrote {ShowPaths.ReviewSummary} and {ShowPaths.ReviewLines} ({package.Summary.CoverageMode}).";
-    }
-
-    private void RememberView(EffectiveCue cue)
-    {
-        if (_showDirectory is null || !_writesEnabled)
-        {
-            return;
-        }
-
-        var idNew = cue.CueId.Length > 0 && _viewed.Add("id:" + cue.CueId);
-        var startNew = cue.Identity.Length > 0 && _viewed.Add("start:" + cue.Identity);
-        if (!idNew && !startNew)
-        {
-            return;
-        }
-
-        try
-        {
-            _views.Append(_showDirectory, cue.CueId, cue.Identity);
-        }
-        catch (Exception ex)
-        {
-            Status = "The view was not recorded. " + ex.Message;
-        }
-    }
-
-    private void LoadViews(List<string> refusals)
-    {
-        _viewed.Clear();
-        if (_showDirectory is null)
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var view in _views.Read(_showDirectory))
-            {
-                if (view.CueId.Length > 0)
-                {
-                    _viewed.Add("id:" + view.CueId);
-                }
-
-                if (view.Start.Length > 0)
-                {
-                    _viewed.Add("start:" + view.Start);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _viewed.Clear();
-            refusals.Add(ex.Message);
         }
     }
 
@@ -1971,8 +1894,6 @@ public sealed class MainWindowViewModel : Observable
         }
 
         _writesEnabled = true;
-        _checkedEveryLine = false;
-        Raise(nameof(CheckedEveryLine));
         _subtitleStale = false;
         _subtitleStaleMessage = null;
         var refusals = new List<string>();
@@ -2033,7 +1954,6 @@ public sealed class MainWindowViewModel : Observable
             Status = ex.Message;
         }
 
-        LoadViews(refusals);
         var warnings = Rebuild(Selected?.Cue.Identity);
         if (refusals.Count > 0)
         {
@@ -2701,7 +2621,6 @@ public sealed class MainWindowViewModel : Observable
         _assCues.Clear();
         _ops = [];
         _cues = [];
-        _viewed.Clear();
         _writesEnabled = false;
         _restoring = true;
         Rows.Clear();

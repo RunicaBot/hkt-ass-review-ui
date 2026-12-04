@@ -1,10 +1,21 @@
 # Review export
 
-`Export review` writes two files next to the existing logs. It does not change `review_decisions.jsonl`, `speaker_decisions.jsonl`, their history files, or `overlaps_review.tsv`.
+**Save & export review** is the only export button. It sits on the cue-list bar. One press flushes a held retime, then writes:
 
-The checkbox **I checked every line** is the only input to `coverage_mode`. Leave it off and the file says `partial`. Check it and the file says `full`. The app does not infer this from how many lines were opened or edited, and it does not remember the box after the pack is opened again.
+- `review/review_summary.json`
+- `review/review_lines.tsv`
+- `review/overlaps_review.tsv` only when `possible_overlaps.tsv` was loaded. The columns are unchanged, and unreviewed overlap items are still left out.
+- `<show-id>_review<N>_<YYYYMMDD>.zip` in `review/`
 
-Selecting a cue appends `review/review_views.jsonl` (`cue_id`, `start`). That file is how a line stays "viewed" after the pack is reopened. Following playback does not write it. A pack saved before this file existed has no view record, so a line counts as reviewed only when it was edited: a subtitle op (retime, text, speaker, note) or a speaker decision.
+The zip holds those files (the overlaps TSV only when it was written) plus `review_decisions.jsonl`, `review_decisions.history.jsonl`, `speaker_decisions.jsonl`, and `overlaps_review.jsonl` when that file is already on disk. Entries are the file names, not a `review/` folder. N starts at 1. Any zip already in `review/` whose name ends in `_review<N>_<YYYYMMDD>.zip` counts, including a different date, and the new file uses the next N. A file that is already there is not replaced. The status line shows the zip's path.
+
+`<show-id>` is `show.json` `id`, or the folder name when the id is empty. Characters that cannot appear in a file name become `_`.
+
+`reviewed` is the speaker check in the unnamed column between Name and Text. That check is drawn when a speaker decision is stored for the cue's identity (`confirm`, `fix`, `unsure`, or `split`). Selecting a line, retiming it, or editing its text does not draw the check and does not set `reviewed`. The app does not write `review_views.jsonl`. An older copy of that file is ignored.
+
+A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the list, so its row has `reviewed` 0 and is not a speech line or a non-speech line.
+
+`coverage_mode` is `full` when every displayed speech line has a check, and `partial` otherwise. With no speech lines it is `full` and `coverage_pct` is 100.
 
 ## review/review_summary.json
 
@@ -17,8 +28,16 @@ UTF-8 JSON object.
 | `source_ass_sha256` | SHA-256 of that file |
 | `app_version` | Assembly version, plus `+` and the first 7 hex digits of the git revision when the build embedded one |
 | `export_time` | Local export time, ISO 8601 with a numeric offset (`2026-12-04T16:56:00.0000000+09:00`) |
-| `coverage_mode` | `full` or `partial`, from the checkbox only |
-| `counts.lines_total` | TSV rows, including deleted cues |
+| `coverage_mode` | `full` when every displayed speech line is checkmarked, otherwise `partial` |
+| `speech_lines_total` | Displayed speech lines. Notes are not included |
+| `speech_lines_reviewed` | Displayed speech lines whose check is showing |
+| `speech_lines_unreviewed` | `speech_lines_total` minus `speech_lines_reviewed` |
+| `coverage_pct` | `speech_lines_reviewed / speech_lines_total`, as a percent rounded to one decimal. 100 when there are no speech lines |
+| `all_speech_lines_reviewed` | True when `speech_lines_unreviewed` is 0 |
+| `non_speech_lines` | Displayed notes and other non-speech lines. Not part of the coverage figures |
+| `review_number` | The N in the zip name |
+| `zip_name` | The zip file name, without a directory |
+| `counts.lines_total` | TSV rows, including deleted cues and notes |
 | `counts.lines_reviewed` | Rows with `reviewed` 1 |
 | `counts.lines_untouched` | Rows with `reviewed` 0. The two counts add up to `lines_total` |
 | `counts.speaker_changes` | Rows with `speaker_changed` 1 |
@@ -43,7 +62,7 @@ Times are `H:MM:SS.cc` (hours without a leading zero, two-digit minutes, seconds
 | `start`, `end` | Displayed times, or the ASS times on a delete |
 | `orig_speaker` | ASS Name. Empty on an insert. A split piece keeps the parent's ASS name |
 | `final_speaker` | Name on the displayed line. Empty on a delete |
-| `reviewed` | `1` if this cue was selected (`review_views.jsonl`) or edited (subtitle op or speaker decision). `0` if it was left alone. Older packs with no view file are `1` only for edits |
+| `reviewed` | `1` when the cue list shows the speaker check for this line, `0` otherwise. The check is a speaker decision on this cue's identity. A note, a delete, and a speech line with no decision are `0` |
 | `speaker_changed` | `1` when both speaker cells are non-empty and differ. An insert is `0` |
 | `solo_clean` | `1` when the speaker decision, or the matching split part, has `solo_clean` |
 | `group_flag` | `crowd`, `all`, `multiple`, or `unknown` when the final speaker is that group. Otherwise empty. A delete uses the original speaker |
