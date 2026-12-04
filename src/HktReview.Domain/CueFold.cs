@@ -130,7 +130,8 @@ public static class CueFold
             cue.DisplayEnd = op.NewEnd;
         }
 
-        cue.WasRetimed = true;
+        cue.WasRetimed = !AssClock.SameInstant(cue.DisplayStart, cue.Identity)
+            || !AssClock.SameInstant(cue.DisplayEnd, cue.SourceEnd);
         ApplyPreservation(cue, op);
     }
 
@@ -239,6 +240,7 @@ public static class CueFold
                 Layer = part.Layer ?? parent.Layer,
                 DisplayStart = part.Start,
                 DisplayEnd = part.End,
+                SourceEnd = part.End,
                 Style = part.Style ?? parent.Style,
                 Name = BareName(part.Name ?? parent.Name, part.Guest, out var guest),
                 Guest = guest || (part.Guest is null && parent.Guest && part.Name is null),
@@ -285,6 +287,7 @@ public static class CueFold
             Layer = op.Layer ?? 0,
             DisplayStart = op.Start,
             DisplayEnd = op.NewEnd,
+            SourceEnd = op.NewEnd,
             Style = style,
             Name = BareName(op.Name ?? "", op.Guest, out _),
             MarginL = op.MarginL ?? 0,
@@ -428,6 +431,8 @@ public static class CueFold
 
         public required string DisplayEnd { get; set; }
 
+        public required string SourceEnd { get; init; }
+
         public required string Style { get; set; }
 
         public required string Name { get; set; }
@@ -461,6 +466,7 @@ public static class CueFold
             Layer = cue.Layer,
             DisplayStart = cue.Start,
             DisplayEnd = cue.End,
+            SourceEnd = cue.End,
             Style = cue.Style,
             Name = cue.Name,
             MarginL = cue.MarginL,
@@ -491,6 +497,7 @@ public static class CueFold
             CueId,
             Guest,
             string.Join("\n", Notes),
-            Notes.ToArray());
+            Notes.ToArray(),
+            SourceEnd);
     }
 }

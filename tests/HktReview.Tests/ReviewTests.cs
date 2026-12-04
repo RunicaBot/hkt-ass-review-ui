@@ -1348,6 +1348,60 @@ public class ReviewTests
     }
 
     [Fact]
+    public void RightClickResetsOneTimestampAndLeavesTheOther()
+    {
+        var cue = Only("0:00:01.00", "0:00:03.20", "Kokoha Eguchi", "Hello, everyone.");
+        Assert.Equal("Start time not modified.", ReviewEditor.ResetEdge(cue, start: true).Error);
+        Assert.Equal("End time not modified.", ReviewEditor.ResetEdge(cue, start: false).Error);
+
+        var startMoved = CueFold.Apply([Sample(cue)], [ReviewEditor.NudgeEdge(cue, start: true, 0.10).Op!]).Cues[0];
+        var resetStart = ReviewEditor.ResetEdge(startMoved, start: true);
+        Assert.Equal(PatchOpKind.Retime, resetStart.Op!.Op);
+        Assert.Equal("0:00:01.00", resetStart.Op.NewStart);
+        Assert.Equal("0:00:03.20", resetStart.Op.NewEnd);
+        Assert.Equal("End time not modified.", ReviewEditor.ResetEdge(startMoved, start: false).Error);
+        var startBack = CueFold.Apply([Sample(cue)], [ReviewEditor.NudgeEdge(cue, start: true, 0.10).Op!, resetStart.Op]).Cues[0];
+        Assert.Equal("0:00:01.00", startBack.DisplayStart);
+        Assert.False(startBack.WasRetimed);
+
+        var endMoved = CueFold.Apply([Sample(cue)], [ReviewEditor.NudgeEdge(cue, start: false, 0.10).Op!]).Cues[0];
+        var resetEnd = ReviewEditor.ResetEdge(endMoved, start: false);
+        Assert.Equal("0:00:01.00", resetEnd.Op!.NewStart);
+        Assert.Equal("0:00:03.20", resetEnd.Op.NewEnd);
+        var endBack = CueFold.Apply([Sample(cue)], [ReviewEditor.NudgeEdge(cue, start: false, 0.10).Op!, resetEnd.Op!]).Cues[0];
+        Assert.Equal("0:00:03.20", endBack.DisplayEnd);
+        Assert.False(endBack.WasRetimed);
+
+        var (view, _) = OpenView();
+        view.Selected = view.Rows[0];
+        view.ResetTimestamp(view.Rows[0], start: true);
+        Assert.Equal("Start time not modified.", view.Status);
+        Assert.False(File.Exists(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitlePatch)));
+
+        view.PreviewNudgeEdge(startEdge: true, 0.10);
+        view.CommitRetimeGesture();
+        view.PreviewNudgeEdge(startEdge: false, 0.10);
+        view.CommitRetimeGesture();
+        Assert.Equal("0:00:01.10", view.Rows[0].Start);
+        Assert.Equal("0:00:03.30", view.Rows[0].End);
+
+        view.ResetTimestamp(view.Rows[0], start: true);
+        Assert.Equal("0:00:01.00", view.Rows[0].Start);
+        Assert.Equal("0:00:03.30", view.Rows[0].End);
+        Assert.True(view.Rows[0].Cue.WasRetimed);
+
+        view.ResetTimestamp(view.Rows[0], start: false);
+        Assert.Equal("0:00:01.00", view.Rows[0].Start);
+        Assert.Equal("0:00:03.20", view.Rows[0].End);
+        Assert.False(view.Rows[0].Cue.WasRetimed);
+        var canonical = new SubtitlePatchLog().Read(view.ShowDirectory!);
+        var last = Assert.Single(canonical);
+        Assert.Equal("0:00:01.00", last.NewStart);
+        Assert.Equal("0:00:03.20", last.NewEnd);
+        Assert.Equal(4, File.ReadAllLines(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory)).Length);
+    }
+
+    [Fact]
     public void NoteDoesNotChangeTextAndGuestIsASeparateField()
     {
         var (view, _) = OpenView();

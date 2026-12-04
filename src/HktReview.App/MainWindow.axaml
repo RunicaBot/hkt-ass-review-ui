@@ -148,8 +148,36 @@
               SelectionMode="Single">
       <DataGrid.Columns>
         <DataGridTextColumn Header="" Binding="{Binding Marker}" Width="28" />
-        <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="110" />
-        <DataGridTextColumn Header="End" Binding="{Binding End}" Width="110" />
+        <DataGridTemplateColumn Header="Start" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Border Background="Transparent"
+                      Padding="4,0"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      Tag="start"
+                      ToolTip.Tip="Right-click resets the start to the original time."
+                      ContextRequested="OnTimeContextRequested">
+                <TextBlock Text="{Binding Start}" VerticalAlignment="Center" />
+              </Border>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="End" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Border Background="Transparent"
+                      Padding="4,0"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      Tag="end"
+                      ToolTip.Tip="Right-click resets the end to the original time."
+                      ContextRequested="OnTimeContextRequested">
+                <TextBlock Text="{Binding End}" VerticalAlignment="Center" />
+              </Border>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
         <DataGridTemplateColumn Header="Name" Width="170">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate>

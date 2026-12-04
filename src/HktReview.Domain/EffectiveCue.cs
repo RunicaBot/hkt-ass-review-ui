@@ -23,13 +23,17 @@ public sealed record EffectiveCue(
     string CueId = "",
     bool Guest = false,
     string Notes = "",
-    IReadOnlyList<string>? LineNoteList = null)
+    IReadOnlyList<string>? LineNoteList = null,
+    string SourceEnd = "")
 {
     /// <summary>Line notes in order. A note is one string; the joined <see cref="Notes"/> uses newlines only as separators.</summary>
     public IReadOnlyList<string> LineNotes =>
         LineNoteList ?? (string.IsNullOrEmpty(Notes) ? [] : Notes.Split('\n'));
 
     public string? OldStart => WasRetimed ? Identity : null;
+
+    /// <summary>End from the ASS line, or the end this cue was created with.</summary>
+    public string OriginalEnd => string.IsNullOrEmpty(SourceEnd) ? DisplayEnd : SourceEnd;
 
     public bool NameMissing => string.IsNullOrWhiteSpace(Name);
 

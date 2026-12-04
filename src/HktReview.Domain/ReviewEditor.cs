@@ -62,6 +62,22 @@ public static class ReviewEditor
         return Retime(cue, AssClock.FromSeconds(newStart), AssClock.FromSeconds(newEnd));
     }
 
+    /// <summary>
+    /// Puts one edge back to the ASS time, or the time the cue was created with.
+    /// The other edge stays. An edge that already matches is not written.
+    /// </summary>
+    public static EditResult ResetEdge(EffectiveCue cue, bool start)
+    {
+        var original = start ? cue.Identity : cue.OriginalEnd;
+        var current = start ? cue.DisplayStart : cue.DisplayEnd;
+        if (AssClock.SameInstant(current, original))
+        {
+            return EditResult.Fail(start ? "Start time not modified." : "End time not modified.");
+        }
+
+        return Retime(cue, start ? original : cue.DisplayStart, start ? cue.DisplayEnd : original);
+    }
+
     public static EditResult SetText(EffectiveCue cue, string text) =>
         Done(Id(cue, WithOldStart(cue, Preserve(cue, new PatchOp
         {

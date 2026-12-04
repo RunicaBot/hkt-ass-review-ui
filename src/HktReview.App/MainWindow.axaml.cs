@@ -227,6 +227,19 @@ public partial class MainWindow : Window
 
     private void OnCuePointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
+        {
+            if (e.Source is Visual hit
+                && TimeEdge(hit) is { } edge
+                && (hit as DataGridRow ?? hit.FindAncestorOfType<DataGridRow>())?.DataContext is CueRow clicked)
+            {
+                _viewModel.ResetTimestamp(clicked, edge == "start");
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
             return;
@@ -261,6 +274,21 @@ public partial class MainWindow : Window
         Dispatcher.UIThread.Post(() => SpeakerMenu.Show(), DispatcherPriority.Background);
         e.Handled = true;
     }
+
+    private static string? TimeEdge(Visual source)
+    {
+        for (Visual? node = source; node is not null; node = node.GetVisualParent())
+        {
+            if (node is Border { Tag: string tag } && tag is "start" or "end")
+            {
+                return tag;
+            }
+        }
+
+        return null;
+    }
+
+    private void OnTimeContextRequested(object? sender, ContextRequestedEventArgs e) => e.Handled = true;
 
     private void OnNamePointerPressed(object? sender, PointerPressedEventArgs e)
     {

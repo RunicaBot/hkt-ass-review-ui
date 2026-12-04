@@ -1014,6 +1014,12 @@ public sealed class MainWindowViewModel : Observable
         Status = $"Preview {preview.DisplayStart}–{preview.DisplayEnd}. Release to write one retime.";
     }
 
+    /// <summary>
+    /// Right-click a start or end cell. Restores that edge and writes one retime.
+    /// </summary>
+    public void ResetTimestamp(CueRow row, bool start) =>
+        Commit(ReviewEditor.ResetEdge(row.Cue, start), start ? "reset start" : "reset end");
+
     public void CommitRetimeGesture()
     {
         if (!_gestureOpen || _committingGesture)
