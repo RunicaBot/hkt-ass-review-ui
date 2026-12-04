@@ -1,0 +1,20 @@
+[Script Info]
+; Sample pack for the review-ui contract. Not a real show.
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,56,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2.5,0,2,30,30,40,1
+Style: Note,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2.5,0,8,30,30,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.20,Default,Kokoha Eguchi,0,0,0,,Hello, everyone.
+Dialogue: 0,0:00:03.20,0:00:05.00,Default,Kokoha Fujino,0,0,0,,{\i1}Over here.{\i0}
+Dialogue: 0,0:00:05.00,0:00:07.50,Note,Note,0,0,0,,{\an8}Top note
+Dialogue: 0,0:00:08.00,0:00:10.00,Default,Yuka Akiyoshi,0,0,0,,From the left.
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,Yuka Eura,0,0,0,,From the right.

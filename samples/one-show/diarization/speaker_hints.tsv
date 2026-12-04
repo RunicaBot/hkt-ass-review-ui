@@ -1,0 +1,3 @@
+start	end	segment	current_tag	ja_text	hint_name	confidence	top_cos	margin	runner_up
+0:00:01.00	0:00:03.20	1	Kokoha Eguchi	こんにちは	Kokoha Fujino	medium	0.81	0.04	Kokoha Eguchi
+0:00:08.00	0:00:10.00	2	Yuka Akiyoshi	左だよ	Yuka Akiyoshi	high	0.93	0.22	Yuka Eura

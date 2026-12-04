@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="README.md" />
+    <File Path="SPEC.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/HktReview.App/HktReview.App.csproj" />
+    <Project Path="src/HktReview.Domain/HktReview.Domain.csproj" />
+    <Project Path="src/HktReview.IO/HktReview.IO.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HktReview.Tests/HktReview.Tests.csproj" />
+  </Folder>
+</Solution>

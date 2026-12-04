@@ -1,0 +1,319 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:HktReview.App"
+        xmlns:vlc="using:LibVLCSharp.Avalonia"
+        x:Class="HktReview.App.MainWindow"
+        Title="{Binding ShowTitle}"
+        Width="1240"
+        Height="860"
+        MinWidth="980"
+        MinHeight="680">
+  <Grid Margin="10">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" MinHeight="140" />
+      <RowDefinition Height="10" />
+      <RowDefinition Height="*" MinHeight="160" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,8">
+      <Button Grid.Column="0" Content="Open pack" Click="OpenPackClick" Margin="0,0,8,0" />
+      <Button Grid.Column="1" Content="Open video" Click="OpenVideoClick" Margin="0,0,12,0" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock Text="{Binding VideoLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+        <TextBlock Text="{Binding AssLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+        <Border Background="#3A3A3A" CornerRadius="4" Padding="6,2">
+          <TextBlock Text="ASS read-only" FontSize="12" />
+        </Border>
+        <TextBlock Text="{Binding HintStatus}" VerticalAlignment="Center" />
+      </StackPanel>
+      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="12">
+        <CheckBox Content="Trace player" IsChecked="{Binding TracePlayer}" VerticalAlignment="Center" ToolTip.Tip="Write review/player_trace.log. Start with --trace-player for LibVLC debug lines." />
+        <TextBlock Text="{Binding MemberWarning}" VerticalAlignment="Center" Foreground="#F9A825" />
+      </StackPanel>
+    </Grid>
+
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="0,0,0,8">
+      <Button Grid.Column="0" Content="Previous" Command="{Binding PreviousCueCommand}" Margin="0,0,6,0" />
+      <Button Grid.Column="1" Content="{Binding PlayLabel}" Command="{Binding PlayCommand}" MinWidth="72" Margin="0,0,6,0" />
+      <Button Grid.Column="2" Content="Next" Command="{Binding NextCueCommand}" Margin="0,0,12,0" />
+      <TextBlock Grid.Column="3" Text="{Binding PlayheadText}" VerticalAlignment="Center" FontFamily="Consolas,Cascadia Mono,monospace" Margin="0,0,8,0" />
+      <Slider x:Name="TransportSlider" Grid.Column="4" Minimum="0" Maximum="{Binding DurationSeconds}" Value="{Binding SeekSeconds, Mode=OneWay}" IsEnabled="{Binding HasVideo}" Margin="0,0,12,0" />
+      <Button Grid.Column="5" Content="Speed −" Command="{Binding SpeedDownCommand}" Margin="0,0,6,0" />
+      <TextBlock Grid.Column="6" Text="{Binding SpeedText}" VerticalAlignment="Center" MinWidth="48" Margin="0,0,6,0" />
+      <Button Grid.Column="7" Content="Speed +" Command="{Binding SpeedUpCommand}" />
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="*,320">
+      <Border Grid.Column="0" Background="#111" Margin="0,0,8,0">
+        <vlc:VideoView x:Name="VideoView" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+      </Border>
+      <DockPanel Grid.Column="1">
+        <TextBlock DockPanel.Dock="Top" Text="Speaker" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+      </DockPanel>
+    </Grid>
+
+    <GridSplitter x:Name="VideoDivider"
+                  Grid.Row="3"
+                  Height="10"
+                  ResizeDirection="Rows"
+                  ShowsPreview="False"
+                  Background="#5C5C5C"
+                  HorizontalAlignment="Stretch" />
+
+    <DockPanel Grid.Row="4" Margin="0,8,0,8">
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+        <Button Content="All cues" Command="{Binding ShowAllCommand}" />
+        <Button Content="High" Command="{Binding ShowHighCommand}" />
+        <Button Content="Medium" Command="{Binding ShowMediumCommand}" />
+        <Button Content="Unsure hints" Command="{Binding ShowUnsureCommand}" />
+        <Button Content="Spot-check" Command="{Binding ShowSpotCheckCommand}" />
+        <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />
+        <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
+        <CheckBox Content="Overlap review" IsVisible="{Binding HasOverlaps}" IsChecked="{Binding OverlapsOpen}" VerticalAlignment="Center" Margin="12,0,0,0" />
+        <CheckBox Content="I checked every line" IsChecked="{Binding CheckedEveryLine}" ToolTip.Tip="Sets coverage_mode to full for this export. Leave it off for a partial pass. The app does not infer this." VerticalAlignment="Center" Margin="12,0,0,0" />
+        <Button Content="Export review" Command="{Binding ExportReviewCommand}" />
+      </StackPanel>
+    <Border DockPanel.Dock="Bottom"
+            IsVisible="{Binding OverlapsOpen}"
+            MaxHeight="240"
+            Margin="0,6,0,0"
+            Padding="8"
+            Background="#161616"
+            BorderBrush="#333"
+            BorderThickness="1">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+          <TextBlock Text="Overlap review" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Content="Export overlaps" Command="{Binding ExportOverlapsCommand}" />
+          <TextBlock Text="Reviewed rows only. Unreviewed lines are left out." VerticalAlignment="Center" Foreground="#9E9E9E" />
+        </StackPanel>
+        <ScrollViewer>
+          <ItemsControl ItemsSource="{Binding OverlapItems}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="#2A2A2A" BorderThickness="0,0,0,1" Padding="0,6">
+                  <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Content="{Binding TimeText}" Command="{Binding JumpCommand}" />
+                      <TextBlock Text="{Binding MainLine}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding JaText}" TextWrapping="Wrap" Foreground="#BDBDBD" />
+                    <ItemsControl ItemsSource="{Binding Changes}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                            <Button Content="Play" Command="{Binding PlayCommand}" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="Verdict" VerticalAlignment="Center" />
+                      <ComboBox ItemsSource="{Binding Verdicts}" SelectedItem="{Binding Verdict}" Width="170" />
+                      <StackPanel>
+                        <TextBlock Text="Line belongs to" />
+                        <TextBlock Text="Who actually said the words in the subtitle" FontSize="11" Foreground="#9E9E9E" />
+                      </StackPanel>
+                      <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding LineSpeaker}" Width="180" VerticalAlignment="Center" />
+                      <TextBox Text="{Binding OtherSpeaker}" PlaceholderText="Other member" Width="140" VerticalAlignment="Center" />
+                      <StackPanel>
+                        <TextBlock Text="Started but cut off" />
+                      </StackPanel>
+                      <ComboBox ItemsSource="{Binding SpeakerChoices}" SelectedItem="{Binding CutOffSpeaker}" Width="180" VerticalAlignment="Center" />
+                      <TextBox Text="{Binding OtherCutOff}" PlaceholderText="Other member" Width="140" VerticalAlignment="Center" />
+                      <TextBlock Text="Stack sub" VerticalAlignment="Center" />
+                      <ComboBox ItemsSource="{Binding StackChoices}" SelectedItem="{Binding StackSub}" Width="70" />
+                      <TextBox Text="{Binding Note}" PlaceholderText="Note" Width="180" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+    <DataGrid x:Name="CueGrid"
+              ItemsSource="{Binding VisibleRows}"
+              SelectedItem="{Binding Selected}"
+              AutoGenerateColumns="False"
+              CanUserReorderColumns="False"
+              CanUserSortColumns="False"
+              GridLinesVisibility="Horizontal"
+              IsReadOnly="True"
+              SelectionMode="Single">
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="" Binding="{Binding Marker}" Width="28" />
+        <DataGridTemplateColumn Header="Start" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Border Background="Transparent"
+                      Padding="4,0"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      Tag="start"
+                      ToolTip.Tip="Right-click resets the start to the original time."
+                      ContextRequested="OnTimeContextRequested">
+                <TextBlock Text="{Binding Start}" VerticalAlignment="Center" />
+              </Border>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="End" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Border Background="Transparent"
+                      Padding="4,0"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      Tag="end"
+                      ToolTip.Tip="Right-click resets the end to the original time."
+                      ContextRequested="OnTimeContextRequested">
+                <TextBlock Text="{Binding End}" VerticalAlignment="Center" />
+              </Border>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Name" Width="170">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Button Classes="nameCell"
+                      Content="{Binding NameText}"
+                      Foreground="{Binding NameBrush}"
+                      Background="Transparent"
+                      BorderThickness="0"
+                      Padding="4,2"
+                      MinHeight="0"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Left"
+                      VerticalAlignment="Center"
+                      Click="OnNameClick"
+                      PointerPressed="OnNamePointerPressed" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn Header="" Binding="{Binding ReviewMark}" Width="52" />
+        <DataGridTextColumn Header="Text" Binding="{Binding Text}" Width="*" />
+        <DataGridTemplateColumn Header="Notes" Width="240">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <StackPanel Margin="4,2">
+                <TextBlock Text="{Binding LineNoteLabel}" TextWrapping="Wrap" FontSize="12" Foreground="#90CAF9" IsVisible="{Binding HasLineNote}" />
+                <TextBlock Text="{Binding SpeakerNoteLabel}" TextWrapping="Wrap" FontSize="12" Foreground="#CE93D8" IsVisible="{Binding HasSpeakerNote}" />
+              </StackPanel>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Hint" Width="160">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Button Classes="nameCell"
+                      Content="{Binding HintName}"
+                      Background="Transparent"
+                      BorderThickness="0"
+                      Padding="4,2"
+                      MinHeight="0"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Left"
+                      VerticalAlignment="Center"
+                      Click="OnHintClick" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Confidence" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding ConfidenceText}" Foreground="{Binding ConfidenceBrush}" Margin="4,0" VerticalAlignment="Center" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+      </DataGrid.Columns>
+    </DataGrid>
+    </DockPanel>
+
+    <StackPanel Grid.Row="5" Spacing="6" Margin="0,0,0,8">
+      <TextBox Text="{Binding EditorText}" AcceptsReturn="True" MinHeight="44" PlaceholderText="Raw ASS text, override tags included" />
+      <WrapPanel>
+        <Button Content="Set text" Command="{Binding SetTextCommand}" Margin="0,0,6,6" />
+        <Button Content="Set in" Command="{Binding SetInCommand}" Margin="0,0,6,6" />
+        <Button Content="Set out" Command="{Binding SetOutCommand}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeBackCoarse" Content="−0.10s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeBackFine" Content="−0.01s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeForwardFine" Content="+0.01s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeForwardCoarse" Content="+0.10s" IsEnabled="{Binding CanTimeEdit}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartBackCoarse" Content="Start −0.10 (Q)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartBackFine" Content="Start −0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartForwardFine" Content="Start +0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeStartForwardCoarse" Content="Start +0.10 (W)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndBackCoarse" Content="End −0.10 (E)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndBackFine" Content="End −0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndForwardFine" Content="End +0.01" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button x:Name="NudgeEndForwardCoarse" Content="End +0.10 (R)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
+        <Button Content="Split at playhead" Command="{Binding SplitCommand}" Margin="0,0,6,6" />
+        <Button Content="Merge next" Command="{Binding MergeCommand}" Margin="0,0,6,6" PointerPressed="OnMergePointerPressed" ToolTip.Tip="Left-click merges with the next cue. Right-click undoes the latest merge." />
+        <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="0,0,6,6" PointerPressed="OnDeletePointerPressed" ToolTip.Tip="Left-click deletes the selected cue. Right-click undoes the latest delete." />
+        <Button Content="Insert" Command="{Binding InsertCommand}" Margin="0,0,6,6" />
+        <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
+      </WrapPanel>
+      <Grid ColumnDefinitions="*,*" Margin="0,0,0,6">
+        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Line note → Subtitleist" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <TextBox Text="{Binding LineNoteText}" PlaceholderText="check audio: …" Width="240" Margin="0,0,6,0" />
+            <Button Content="{Binding LineNoteButton}" Command="{Binding AddLineNoteCommand}" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding LineNotes}" Margin="0,4,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                  <TextBlock Text="{Binding Text}" VerticalAlignment="Center" MaxWidth="320" TextTrimming="CharacterEllipsis" />
+                  <Button Content="Edit" Command="{Binding EditCommand}" Margin="6,0,0,0" />
+                  <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="4,0,0,0" ToolTip.Tip="Remove this line note (Ctrl+Delete removes the last one)" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <StackPanel Grid.Column="1">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Speaker note → Diarizer" VerticalAlignment="Center" Margin="12,0,6,0" />
+            <TextBox Text="{Binding SpeakerNoteText}" PlaceholderText="who is speaking" Width="220" Margin="0,0,6,0" />
+            <Button Content="Save speaker note" Command="{Binding SaveSpeakerNoteCommand}" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding SpeakerNotes}" Margin="12,4,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                  <TextBlock Text="{Binding Text}" VerticalAlignment="Center" MaxWidth="300" TextTrimming="CharacterEllipsis" />
+                  <Button Content="Edit" Command="{Binding EditCommand}" Margin="6,0,0,0" />
+                  <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="4,0,0,0" ToolTip.Tip="Remove the speaker note (Ctrl+Shift+Delete)" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Grid>
+      <WrapPanel IsVisible="{Binding IsSpeechSelected}">
+        <app:SpeakerPicker x:Name="SpeakerMenu" ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding SelectedSpeaker}" Watermark="Speaker" Margin="0,0,6,6" />
+        <TextBox Text="{Binding GuestText}" PlaceholderText="Guest name" Width="140" Margin="0,0,6,6" />
+        <CheckBox Content="solo clean (S)" IsChecked="{Binding SoloClean}" IsEnabled="{Binding SoloEnabled}" Margin="0,0,10,6" VerticalAlignment="Center" />
+        <Button Content="Confirm hint (C)" Command="{Binding ConfirmCommand}" Margin="0,0,6,6" />
+        <Button Content="Fix speaker" Command="{Binding FixCommand}" Margin="0,0,6,6" />
+        <Button Content="Unsure" Command="{Binding UnsureCommand}" Margin="0,0,6,6" />
+        <Button Content="Text mismatch (M)" Command="{Binding TextMismatchCommand}" Margin="0,0,12,6" />
+        <app:SpeakerPicker ItemsSource="{Binding Speakers}" Labels="{Binding SpeakerLabels}" SelectedItem="{Binding Part2Speaker}" Watermark="Split part 2" MinWidth="180" Margin="0,0,6,6" />
+        <TextBox Text="{Binding Part2Text}" PlaceholderText="Part 2 text" Width="160" Margin="0,0,6,6" />
+        <CheckBox Content="part 2 solo" IsChecked="{Binding Part2Solo}" Margin="0,0,10,6" VerticalAlignment="Center" />
+        <Button Content="Split speakers" Command="{Binding SplitSpeakersCommand}" Margin="0,0,6,6" />
+      </WrapPanel>
+    </StackPanel>
+
+    <TextBlock Grid.Row="6" Text="{Binding Status}" TextWrapping="Wrap" />
+  </Grid>
+</Window>

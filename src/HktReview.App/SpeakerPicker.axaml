@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:primitives="using:Avalonia.Controls.Primitives"
+             x:Class="HktReview.App.SpeakerPicker"
+             x:Name="Root"
+             MinWidth="220"
+             HorizontalAlignment="Left">
+  <UserControl.Styles>
+    <Style Selector="Button.speaker">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="Margin" Value="3" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Background" Value="#3A3A3A" />
+      <Setter Property="Foreground" Value="#F3F3F3" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Button.speaker.current">
+      <Setter Property="BorderBrush" Value="#8AB4F8" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.speaker.highlight">
+      <Setter Property="Background" Value="#1F4B99" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+  </UserControl.Styles>
+  <Grid>
+    <Button x:Name="FaceButton"
+            MinHeight="32"
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            Padding="10,4"
+            Click="OnFaceClick">
+      <DockPanel LastChildFill="True">
+        <TextBlock DockPanel.Dock="Right" Text="▾" Margin="8,0,0,0" VerticalAlignment="Center" Opacity="0.8" />
+        <TextBlock x:Name="FaceLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+    </Button>
+    <Popup x:Name="PickerPopup"
+           Placement="TopEdgeAlignedLeft"
+           PlacementConstraintAdjustment="SlideX,SlideY,ResizeY"
+           IsLightDismissEnabled="True"
+           WindowManagerAddShadowHint="False">
+      <Border x:Name="PopupRoot"
+              Background="#2B2B2B"
+              BorderBrush="#5A5A5A"
+              BorderThickness="1"
+              CornerRadius="6"
+              Padding="8"
+              MaxHeight="460">
+        <DockPanel>
+          <TextBox x:Name="FilterBox"
+                   DockPanel.Dock="Top"
+                   PlaceholderText="Search speakers"
+                   Margin="0,0,0,8" />
+          <TextBlock x:Name="EmptyLabel"
+                     DockPanel.Dock="Top"
+                     Text="No matching speaker"
+                     IsVisible="False"
+                     Margin="4,0,0,8"
+                     Opacity="0.75" />
+          <ScrollViewer x:Name="GridScroll" MaxHeight="400" HorizontalScrollBarVisibility="Disabled">
+            <primitives:UniformGrid x:Name="Host" Columns="4" />
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Popup>
+  </Grid>
+</UserControl>

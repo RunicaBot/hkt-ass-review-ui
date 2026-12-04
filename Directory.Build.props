@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Stable on net11.0. Preview features are not required. See docs/dotnet11-notes.md. -->
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+</Project>
