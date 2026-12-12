@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text.Json;
 using HktReview.Domain;
 using HktReview.IO;
 
@@ -18,13 +19,26 @@ public sealed class MainWindowViewModel : Observable
     private readonly SessionStore _sessions;
     private readonly TimeProvider _time;
     private readonly OverlapReviewStore _overlapStore = new();
+    private readonly bool _deferWrites;
+    private readonly ReviewWriteQueue? _writes;
+    private readonly SynchronizationContext? _ui;
+    private readonly object _modelGate = new();
+    private readonly Dictionary<string, SpeakerDecision> _decisionMap = new(StringComparer.Ordinal);
+    private readonly List<string> _decisionOrder = [];
 
     private readonly List<AssCue> _assCues = [];
     private List<PatchOp> _ops = [];
     private IReadOnlyList<SpeakerHint> _hints = [];
     private IReadOnlyDictionary<string, SpeakerHint> _hintMap = new Dictionary<string, SpeakerHint>();
     private IReadOnlyDictionary<string, SpeakerDecision> _decisions = new Dictionary<string, SpeakerDecision>();
-    private IReadOnlyList<EffectiveCue> _cues = [];
+    private List<EffectiveCue> _cues = [];
+    private CancellationTokenSource? _canonicalDelay;
+    private bool _speakerDirty;
+    private bool _patchDirty;
+    private string? _hashAssPath;
+    private string? _hashAss;
+    private string? _hashHintsPath;
+    private string? _hashHints;
     private IReadOnlySet<string> _spent = new HashSet<string>();
     private int _speedIndex = 2;
     private bool _restoring;
@@ -89,7 +103,9 @@ public sealed class MainWindowViewModel : Observable
         ISpeakerHintSource hintSource,
         ISpeakerDecisionLog decisionsLog,
         SessionStore sessions,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        bool deferWrites = false,
+        ReviewWriteQueue? writes = null)
     {
         _clock = clock;
         _manifests = manifests;
@@ -99,6 +115,13 @@ public sealed class MainWindowViewModel : Observable
         _decisionsLog = decisionsLog;
         _sessions = sessions;
         _time = time ?? TimeProvider.System;
+        _deferWrites = deferWrites;
+        if (deferWrites)
+        {
+            _ui = SynchronizationContext.Current;
+            _writes = writes ?? new ReviewWriteQueue();
+            _writes.Failed += OnWriteFailed;
+        }
         _tracePlayer = PlayerTrace.Enabled;
         _status = clock.IsAvailable
             ? "Open a feedback pack and a local LOD video."
@@ -551,7 +574,24 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        _showDirectory = Path.GetFullPath(directory);
+        var next = Path.GetFullPath(directory);
+        if (_showDirectory is not null && !string.Equals(_showDirectory, next, StringComparison.Ordinal))
+        {
+            try
+            {
+                FlushWrites();
+            }
+            catch (Exception ex)
+            {
+                Status = "Review file was not written. " + ex.Message;
+            }
+        }
+
+        _hashAssPath = null;
+        _hashAss = null;
+        _hashHintsPath = null;
+        _hashHints = null;
+        _showDirectory = next;
         PlayerTrace.SetShowDirectory(_showDirectory);
         NeedsAssPick = false;
         try
@@ -712,6 +752,16 @@ public sealed class MainWindowViewModel : Observable
         if (HasOverlaps)
         {
             PersistOverlaps();
+        }
+
+        try
+        {
+            FlushWrites();
+        }
+        catch (Exception ex)
+        {
+            Status = "The review export was not written. " + ex.Message;
+            return;
         }
 
         var exportedAt = DateTimeOffset.Now;
@@ -1179,7 +1229,7 @@ public sealed class MainWindowViewModel : Observable
 
         try
         {
-            var target = _patches.Read(_showDirectory).LastOrDefault(op => op.Op == undo.Done);
+            var target = _ops.LastOrDefault(op => op.Op == undo.Done);
             if (target is null)
             {
                 Status = $"No {undo.Verb} to undo.";
@@ -1386,6 +1436,16 @@ public sealed class MainWindowViewModel : Observable
         var identity = Selected?.Cue.Identity;
         try
         {
+            if (_deferWrites)
+            {
+                QueuePatch(result.Op);
+                var deferredWarnings = Rebuild(identity);
+                Status = deferredWarnings.Count > 0
+                    ? string.Join(" ", deferredWarnings)
+                    : $"Wrote {verb} to {ShowPaths.SubtitlePatch}.";
+                return true;
+            }
+
             _patches.Append(_showDirectory, result.Op, CurrentExport());
             _ops = _patches.Read(_showDirectory).ToList();
             var warnings = Rebuild(identity);
@@ -1769,6 +1829,17 @@ public sealed class MainWindowViewModel : Observable
         var identity = cue.Identity;
         try
         {
+            if (_deferWrites)
+            {
+                var deletion = ReviewEditor.DeleteSpeakerNote(existing);
+                var cleared = existing with { Note = null };
+                QueueSpeaker(cleared, patch: null, historyLine: JsonSerializer.Serialize(deletion, ReviewJson.Options));
+                PaintSpeaker(identity, cleared, patch: null);
+                SpeakerNoteText = "";
+                Status = "Removed the speaker note. The line note and text mismatch were left as they were.";
+                return;
+            }
+
             _decisionsLog.AppendNoteDeletion(_showDirectory, existing, CurrentExport());
             _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
             var warnings = Rebuild(identity);
@@ -1833,7 +1904,6 @@ public sealed class MainWindowViewModel : Observable
         var identity = Selected?.Cue.Identity;
         try
         {
-            var export = CurrentExport();
             var decision = result.Decision;
             if (string.IsNullOrWhiteSpace(decision.Note)
                 && identity is not null
@@ -1842,6 +1912,27 @@ public sealed class MainWindowViewModel : Observable
                 decision = decision with { Note = kept };
             }
 
+            if (_deferWrites)
+            {
+                QueueSpeaker(decision, result.Patch, JsonSerializer.Serialize(decision, ReviewJson.Options));
+                var deferredWarnings = result.Patch is null || result.Patch.Op == PatchOpKind.SetSpeaker
+                    ? PaintSpeaker(identity, decision, result.Patch)
+                    : Rebuild(identity);
+                if (advance && (advanceInAll || _queueMode != CueQueueMode.All))
+                {
+                    AdvanceVisible();
+                }
+
+                var deferredCast = decision.OffCast && decision.Speaker is { Length: > 0 } spoken
+                    ? " " + OffCastWarning(spoken)
+                    : "";
+                Status = (deferredWarnings.Count > 0
+                    ? string.Join(" ", deferredWarnings)
+                    : $"Wrote {verb} to {ShowPaths.SpeakerDecisions}.") + deferredCast;
+                return true;
+            }
+
+            var export = CurrentExport();
             _decisionsLog.Append(_showDirectory, decision, export);
             if (result.Patch is not null)
             {
@@ -1938,11 +2029,11 @@ public sealed class MainWindowViewModel : Observable
         _speakerStaleMessage = null;
         try
         {
-            _decisions = SpeakerDecisions.LatestByCue(_decisionsLog.Read(_showDirectory));
+            FillDecisions(_decisionsLog.Read(_showDirectory));
             var stale = DescribeStale(ShowPaths.SpeakerDecisions, _decisionsLog.ReadHeader(_showDirectory));
             if (stale is not null)
             {
-                _decisions = new Dictionary<string, SpeakerDecision>();
+                FillDecisions([]);
                 _speakerStale = true;
                 _speakerStaleMessage = stale;
                 refusals.Add(stale);
@@ -1950,10 +2041,11 @@ public sealed class MainWindowViewModel : Observable
         }
         catch (Exception ex)
         {
-            _decisions = new Dictionary<string, SpeakerDecision>();
+            FillDecisions([]);
             Status = ex.Message;
         }
 
+        NoteIfHistoryAhead();
         var warnings = Rebuild(Selected?.Cue.Identity);
         if (refusals.Count > 0)
         {
@@ -1974,7 +2066,10 @@ public sealed class MainWindowViewModel : Observable
     private IReadOnlyList<string> Rebuild(string? reselect)
     {
         var fold = CueFold.Apply(_assCues, _ops);
-        _cues = fold.Cues;
+        lock (_modelGate)
+        {
+            _cues = fold.Cues.ToList();
+        }
         _spent = fold.SpentIdentities;
         var join = HintJoin.Index(_hints, fold.Cues);
         _hintMap = join.ByCanonicalStart;
@@ -2316,7 +2411,13 @@ public sealed class MainWindowViewModel : Observable
                 var absolute = Path.Combine(_showDirectory, hints);
                 if (File.Exists(absolute))
                 {
-                    hintsHash = HintsFingerprint.Sha256Hex(absolute);
+                    if (!string.Equals(_hashHintsPath, absolute, StringComparison.Ordinal))
+                    {
+                        _hashHintsPath = absolute;
+                        _hashHints = HintsFingerprint.Sha256Hex(absolute);
+                    }
+
+                    hintsHash = _hashHints;
                 }
             }
         }
@@ -2324,7 +2425,19 @@ public sealed class MainWindowViewModel : Observable
         string? assHash = null;
         if (_assPath is not null && File.Exists(_assPath))
         {
-            assHash = HintsFingerprint.Sha256Hex(_assPath);
+            if (!string.Equals(_hashAssPath, _assPath, StringComparison.Ordinal))
+            {
+                _hashAssPath = _assPath;
+                _hashAss = HintsFingerprint.Sha256Hex(_assPath);
+            }
+
+            assHash = _hashAss;
+        }
+
+        string[] order;
+        lock (_modelGate)
+        {
+            order = _cues.Select(cue => cue.Identity).ToArray();
         }
 
         return new ExportContext
@@ -2334,7 +2447,7 @@ public sealed class MainWindowViewModel : Observable
             AssSha256 = assHash,
             HintsFile = hints,
             HintsSha256 = hintsHash,
-            CueOrder = _cues.Select(cue => cue.Identity).ToArray(),
+            CueOrder = order,
         };
     }
 
@@ -2581,6 +2694,291 @@ public sealed class MainWindowViewModel : Observable
     private static long Milliseconds(double seconds) =>
         (long)Math.Round(Math.Max(0, seconds) * 1000.0, MidpointRounding.AwayFromZero);
 
+    /// <summary>
+    /// Writes queued history lines and the coalesced canonical files.
+    /// Save &amp; export, closing the window, and opening another show call this first.
+    /// </summary>
+    public void FlushWrites()
+    {
+        if (!_deferWrites || _writes is null)
+        {
+            return;
+        }
+
+        _canonicalDelay?.Cancel();
+        EnqueueCanonical();
+        try
+        {
+            _writes.Flush();
+        }
+        catch (Exception ex)
+        {
+            Status = "Review file was not written. " + ex.Message;
+            throw;
+        }
+    }
+
+    private void OnWriteFailed(string message)
+    {
+        void Apply() => Status = message;
+        if (_ui is not null)
+        {
+            _ui.Post(_ => Apply(), null);
+        }
+        else
+        {
+            Apply();
+        }
+    }
+
+    private void FillDecisions(IReadOnlyList<SpeakerDecision> decisions)
+    {
+        lock (_modelGate)
+        {
+            _decisionMap.Clear();
+            _decisionOrder.Clear();
+            foreach (var decision in decisions)
+            {
+                _decisionMap[decision.CueStart] = decision;
+                _decisionOrder.Add(decision.CueStart);
+            }
+
+            _decisions = _decisionMap;
+        }
+    }
+
+    private void QueuePatch(PatchOp op)
+    {
+        var line = JsonSerializer.Serialize(op, ReviewJson.Options);
+        lock (_modelGate)
+        {
+            RememberPatch(op);
+            _writes!.AppendLine(PatchHistoryPath(), line);
+            _patchDirty = true;
+        }
+
+        ScheduleCanonical();
+    }
+
+    private void QueueSpeaker(SpeakerDecision decision, PatchOp? patch, string historyLine)
+    {
+        lock (_modelGate)
+        {
+            RememberDecision(decision);
+            _writes!.AppendLine(SpeakerHistoryPath(), historyLine);
+            _speakerDirty = true;
+            if (patch is not null)
+            {
+                RememberPatch(patch);
+                _writes.AppendLine(PatchHistoryPath(), JsonSerializer.Serialize(patch, ReviewJson.Options));
+                _patchDirty = true;
+            }
+        }
+
+        ScheduleCanonical();
+    }
+
+    private void RememberDecision(SpeakerDecision decision)
+    {
+        _decisionMap[decision.CueStart] = decision;
+        _decisionOrder.Remove(decision.CueStart);
+        _decisionOrder.Add(decision.CueStart);
+        _decisions = _decisionMap;
+    }
+
+    private void RememberPatch(PatchOp op)
+    {
+        _ops = PatchCollapse.Latest([.. _ops, op]).ToList();
+    }
+
+    private void ScheduleCanonical()
+    {
+        _canonicalDelay?.Cancel();
+        _canonicalDelay = new CancellationTokenSource();
+        var token = _canonicalDelay.Token;
+        _ = DelayCanonical(token);
+    }
+
+    private async Task DelayCanonical(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(200, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (_ui is not null)
+        {
+            _ui.Post(_ => EnqueueCanonical(), null);
+        }
+        else
+        {
+            EnqueueCanonical();
+        }
+    }
+
+    private void EnqueueCanonical()
+    {
+        if (_writes is null || _showDirectory is null)
+        {
+            return;
+        }
+
+        List<SpeakerDecision>? speakers = null;
+        List<PatchOp>? ops = null;
+        ExportContext context;
+        var directory = _showDirectory;
+        lock (_modelGate)
+        {
+            if (!_speakerDirty && !_patchDirty)
+            {
+                return;
+            }
+
+            context = CurrentExport();
+            if (_speakerDirty)
+            {
+                speakers = [];
+                foreach (var key in _decisionOrder)
+                {
+                    if (_decisionMap.TryGetValue(key, out var decision))
+                    {
+                        speakers.Add(decision);
+                    }
+                }
+
+                _speakerDirty = false;
+            }
+
+            if (_patchDirty)
+            {
+                ops = _ops.ToList();
+                _patchDirty = false;
+            }
+        }
+
+        if (speakers is not null)
+        {
+            _writes.Rewrite(Path.Combine(directory, ShowPaths.SpeakerDecisions), _decisionsLog.CanonicalLines(speakers, context));
+        }
+
+        if (ops is not null)
+        {
+            _writes.Rewrite(Path.Combine(directory, ShowPaths.SubtitlePatch), SubtitlePatchLog.CanonicalLines(ops, context));
+        }
+    }
+
+    private void NoteIfHistoryAhead()
+    {
+        if (!_deferWrites || _showDirectory is null)
+        {
+            return;
+        }
+
+        var speaker = HistoryAhead(ShowPaths.SpeakerHistory, ShowPaths.SpeakerDecisions);
+        var patch = HistoryAhead(ShowPaths.SubtitleHistory, ShowPaths.SubtitlePatch);
+        lock (_modelGate)
+        {
+            if (speaker)
+            {
+                _speakerDirty = true;
+            }
+
+            if (patch)
+            {
+                _patchDirty = true;
+            }
+        }
+
+        if (speaker || patch)
+        {
+            ScheduleCanonical();
+        }
+    }
+
+    private bool HistoryAhead(string historyRelative, string canonicalRelative)
+    {
+        var history = Path.Combine(_showDirectory!, historyRelative);
+        var canonical = Path.Combine(_showDirectory!, canonicalRelative);
+        if (!File.Exists(history) || new FileInfo(history).Length == 0)
+        {
+            return false;
+        }
+
+        if (!File.Exists(canonical))
+        {
+            return true;
+        }
+
+        return File.GetLastWriteTimeUtc(history) > File.GetLastWriteTimeUtc(canonical);
+    }
+
+    private string SpeakerHistoryPath() => Path.Combine(_showDirectory!, ShowPaths.SpeakerHistory);
+
+    private string PatchHistoryPath() => Path.Combine(_showDirectory!, ShowPaths.SubtitleHistory);
+
+    private IReadOnlyList<string> PaintSpeaker(string? identity, SpeakerDecision decision, PatchOp? patch)
+    {
+        if (identity is null)
+        {
+            RefreshDetail();
+            return [];
+        }
+
+        CueRow? row = null;
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            if (Rows[i].Cue.Identity == identity)
+            {
+                row = Rows[i];
+                break;
+            }
+        }
+
+        if (row is null)
+        {
+            return Rebuild(identity);
+        }
+
+        var cue = row.Cue;
+        if (patch?.Op == PatchOpKind.SetSpeaker && patch.Name is not null)
+        {
+            var name = patch.Name;
+            var guest = patch.Guest == true;
+            if (name.StartsWith("Guest:", StringComparison.Ordinal))
+            {
+                guest = true;
+                name = name["Guest:".Length..].Trim();
+            }
+
+            cue = cue with { Name = name, Guest = guest };
+            lock (_modelGate)
+            {
+                for (var i = 0; i < _cues.Count; i++)
+                {
+                    if (_cues[i].Identity == identity)
+                    {
+                        _cues[i] = cue;
+                        break;
+                    }
+                }
+            }
+        }
+
+        var solo = decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false);
+        row.Update(cue, row.Hint, reviewed: cue.Kind == CueKind.Speech, solo, decision.TextMismatch, decision.Note);
+        if (cue.Name.Length > 0 && !Speakers.Contains(cue.Name))
+        {
+            RefreshSpeakers();
+        }
+
+        RefreshDetail();
+        return [];
+    }
+
     private static string Describe(SpeakerDecision decision)
     {
         var solo = decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false) ? ", solo" : "";
@@ -2623,6 +3021,7 @@ public sealed class MainWindowViewModel : Observable
         _assCues.Clear();
         _ops = [];
         _cues = [];
+        FillDecisions([]);
         _writesEnabled = false;
         _restoring = true;
         Rows.Clear();

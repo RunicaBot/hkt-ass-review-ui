@@ -34,10 +34,10 @@ internal static class JsonlLog
         }
 
         var list = new List<T>();
-        var lineNumber = 0;
-        foreach (var line in text.Split('\n'))
+        var pieces = text.Split('\n');
+        for (var index = 0; index < pieces.Length; index++)
         {
-            lineNumber++;
+            var line = pieces[index];
             if (string.IsNullOrWhiteSpace(line))
             {
                 continue;
@@ -49,14 +49,22 @@ internal static class JsonlLog
                     ?? throw new FormatException("empty object");
                 list.Add(item);
             }
+            catch (JsonException) when (IsTornTail(text, index, pieces.Length))
+            {
+                // A crash can leave a partial last line. The earlier lines stay valid.
+            }
             catch (JsonException ex)
             {
-                throw new FormatException($"Line {lineNumber} in {Path.GetFileName(path)} is not valid JSON. {ex.Message}");
+                throw new FormatException($"Line {index + 1} in {Path.GetFileName(path)} is not valid JSON. {ex.Message}");
             }
         }
 
         return list;
     }
+
+    /// <summary>The last line of a file that does not end in a newline and failed to parse.</summary>
+    internal static bool IsTornTail(string text, int lineIndex, int lineCount) =>
+        text.Length > 0 && text[^1] != '\n' && lineIndex == lineCount - 1;
 
     public static void Append<T>(string path, T value)
     {
@@ -72,10 +80,50 @@ internal static class JsonlLog
         }
 
         var json = JsonSerializer.Serialize(value, ReviewJson.Options);
-        File.AppendAllText(path, json + "\n", Utf8);
+        AppendRaw(path, json);
+    }
+
+    public static void AppendRaw(string path, string jsonLine)
+    {
+        Prepare(path);
+        if (jsonLine.EndsWith('\n'))
+        {
+            jsonLine = jsonLine.TrimEnd('\n');
+        }
+
+        var bytes = Utf8.GetBytes(jsonLine + "\n");
+        using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+        stream.Write(bytes);
+        stream.Flush(flushToDisk: true);
     }
 
     public static void ReplaceRaw(string path, IEnumerable<string> jsonLines)
+    {
+        var builder = new StringBuilder();
+        foreach (var line in jsonLines)
+        {
+            builder.Append(line);
+            builder.Append('\n');
+        }
+
+        ReplaceText(path, builder.ToString());
+    }
+
+    public static void ReplaceText(string path, string contents)
+    {
+        Prepare(path);
+        var temp = path + ".tmp";
+        var bytes = Utf8.GetBytes(contents);
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            stream.Write(bytes);
+            stream.Flush(flushToDisk: true);
+        }
+
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private static void Prepare(string path)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
@@ -87,16 +135,5 @@ internal static class JsonlLog
         {
             throw new InvalidOperationException("Refusing to write an ASS file.");
         }
-
-        var builder = new StringBuilder();
-        foreach (var line in jsonLines)
-        {
-            builder.Append(line);
-            builder.Append('\n');
-        }
-
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, builder.ToString(), Utf8);
-        File.Move(temp, path, overwrite: true);
     }
 }

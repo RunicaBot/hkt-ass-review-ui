@@ -2860,6 +2860,190 @@ public class ReviewTests
             ZipName = "sample-show_review1_20261204.zip",
         });
 
+    [Fact]
+    public async Task ReviewWritesStayInOrderAndARewriteKeepsTheLatestBody()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "hkt-queue-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var history = Path.Combine(directory, "history.jsonl");
+            var canonical = Path.Combine(directory, "current.jsonl");
+            queue.HoldWrites();
+            queue.AppendLine(history, "{\"n\":1}");
+            queue.AppendLine(history, "{\"n\":2}");
+            queue.Rewrite(canonical, ["{\"n\":1}"]);
+            queue.Rewrite(canonical, ["{\"n\":2}"]);
+            queue.AppendLine(history, "{\"n\":3}");
+            var flushing = Task.Run(queue.Flush);
+            Thread.Sleep(50);
+            Assert.False(flushing.IsCompleted);
+            Assert.False(File.Exists(history));
+            queue.ReleaseWrites();
+            await flushing;
+            Assert.Equal("{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n", File.ReadAllText(history));
+            Assert.Equal("{\"n\":2}\n", File.ReadAllText(canonical));
+            Assert.Equal(3, queue.AppendedLines);
+            Assert.Equal(1, queue.RewrittenFiles);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ExportFlushesTheWriteQueueBeforeBuildingTheZip()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenView(deferWrites: true, writes: queue);
+            view.Selected = view.Rows[0];
+            queue.HoldWrites();
+            view.ConfirmCommand.Execute(null);
+            Assert.True(view.Rows[0].Reviewed);
+            Assert.Contains("✓", view.Rows[0].ReviewMark);
+            var exporting = Task.Run(() => view.SaveAndExportReview());
+            Thread.Sleep(80);
+            Assert.False(exporting.IsCompleted);
+            queue.ReleaseWrites();
+            await exporting;
+            var zip = Assert.Single(Directory.GetFiles(Path.Combine(view.ShowDirectory!, "review"), "*.zip"));
+            using var archive = System.IO.Compression.ZipFile.OpenRead(zip);
+            var entry = archive.GetEntry("speaker_decisions.jsonl");
+            Assert.NotNull(entry);
+            using var reader = new StreamReader(entry.Open());
+            Assert.Contains("Kokoha Fujino", reader.ReadToEnd());
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpeningAnotherShowFlushesThePreviousReview()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenView(deferWrites: true, writes: queue);
+            var first = view.ShowDirectory!;
+            view.Selected = view.Rows[0];
+            queue.HoldWrites();
+            view.ConfirmCommand.Execute(null);
+            var second = CopySample();
+            var opening = Task.Run(() => view.OpenPack(second));
+            Thread.Sleep(80);
+            Assert.False(opening.IsCompleted);
+            queue.ReleaseWrites();
+            await opening;
+            Assert.Contains("Kokoha Fujino", File.ReadAllText(Path.Combine(first, ShowPaths.SpeakerHistory)));
+            Assert.Equal(second, view.ShowDirectory);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void AFailedReviewWriteIsReportedOnTheStatusLine()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenView(deferWrites: true, writes: queue);
+            var review = Path.Combine(view.ShowDirectory!, "review");
+            if (Directory.Exists(review))
+            {
+                Directory.Delete(review, recursive: true);
+            }
+
+            File.WriteAllText(review, "blocked");
+            view.Selected = view.Rows[0];
+            view.ConfirmCommand.Execute(null);
+            Assert.True(view.Rows[0].Reviewed);
+            Assert.ThrowsAny<Exception>(() => view.FlushWrites());
+            Assert.Contains("Review file was not written", view.Status);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TornHistoryTailIsIgnoredOnTheNextOpen()
+    {
+        var directory = CopySample();
+        var history = Path.Combine(directory, ShowPaths.SpeakerHistory);
+        Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+        var valid = JsonSerializer.Serialize(new SpeakerDecision
+        {
+            Action = new ConfirmSpeaker(),
+            CueStart = "0:00:01.00",
+            Speaker = "Kokoha Fujino",
+        }, ReviewJson.Options);
+        File.WriteAllText(history, valid + "\n" + "{\"action\":\"confirm\",\"cue_start\":");
+        var decision = Assert.Single(new SpeakerDecisionLog().Read(directory));
+        Assert.Equal("Kokoha Fujino", decision.Speaker);
+    }
+
+    [Fact]
+    public void SpeakerClickDoesNotRereadALargeHistory()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var directory = CopySample();
+            var history = Path.Combine(directory, ShowPaths.SpeakerHistory);
+            var patchHistory = Path.Combine(directory, ShowPaths.SubtitleHistory);
+            Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+            var speaker = new System.Text.StringBuilder();
+            var patch = new System.Text.StringBuilder();
+            for (var i = 0; i < 4000; i++)
+            {
+                speaker.Append("{\"action\":\"confirm\",\"cue_start\":\"9:00:00.00\",\"speaker\":\"Kokoha Eguchi\"}\n");
+                patch.Append("{\"op\":\"set_speaker\",\"start\":\"9:00:00.00\",\"name\":\"Kokoha Eguchi\"}\n");
+            }
+
+            File.WriteAllText(history, speaker.ToString());
+            File.WriteAllText(patchHistory, patch.ToString());
+            var (view, _) = OpenView(directory: directory, deferWrites: true, writes: queue);
+            view.FlushWrites();
+            var appends = queue.AppendedLines;
+            var rewrites = queue.RewrittenFiles;
+            var row = view.Rows[0];
+            view.Selected = row;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 30; i++)
+            {
+                view.ConfirmCommand.Execute(null);
+            }
+
+            watch.Stop();
+            Assert.True(row.Reviewed);
+            Assert.Contains("✓", row.ReviewMark);
+            Assert.Equal("Kokoha Fujino", row.Cue.Name);
+            view.FlushWrites();
+            Assert.Equal(60, queue.AppendedLines - appends);
+            Assert.InRange(queue.RewrittenFiles - rewrites, 2, 4);
+            Assert.True(watch.ElapsedMilliseconds < 1500, $"30 confirms took {watch.ElapsedMilliseconds} ms with a 4000-line history");
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
     private static HashSet<string> ZipNames(string path)
     {
         using var zip = System.IO.Compression.ZipFile.OpenRead(path);
@@ -2926,7 +3110,12 @@ public class ReviewTests
     private static string StripAt(string json) =>
         System.Text.RegularExpressions.Regex.Replace(json, "\"at\":\"[^\"]*\"", "\"at\":\"\"");
 
-    private static (MainWindowViewModel View, FakeClock Clock) OpenView(FakeClock? clock = null, TimeProvider? time = null, string? directory = null)
+    private static (MainWindowViewModel View, FakeClock Clock) OpenView(
+        FakeClock? clock = null,
+        TimeProvider? time = null,
+        string? directory = null,
+        bool deferWrites = false,
+        ReviewWriteQueue? writes = null)
     {
         directory ??= CopySample();
         var media = clock ?? new FakeClock { PositionSeconds = 1.5, DurationSeconds = 12 };
@@ -2938,7 +3127,9 @@ public class ReviewTests
             new SpeakerHintSource(),
             new SpeakerDecisionLog(),
             new SessionStore(Path.Combine(directory, "session.json")),
-            time);
+            time,
+            deferWrites,
+            writes);
         view.OpenPack(directory);
         var video = Path.Combine(directory, "lod.mp4");
         File.WriteAllBytes(video, [0]);

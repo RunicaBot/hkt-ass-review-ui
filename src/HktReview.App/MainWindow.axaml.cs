@@ -34,7 +34,8 @@ public partial class MainWindow : Window
             new HktReview.IO.SubtitlePatchLog(),
             new HktReview.IO.SpeakerHintSource(),
             new HktReview.IO.SpeakerDecisionLog(),
-            new HktReview.IO.SessionStore());
+            new HktReview.IO.SessionStore(),
+            deferWrites: true);
         DataContext = _viewModel;
         _viewModel.ActiveRowChanged += OnActiveRowChanged;
         _viewModel.RowsStructureChanging += (_, _) => SaveCueScroll();
@@ -588,12 +589,23 @@ public partial class MainWindow : Window
         return false;
     }
 
+    public void FlushReviewWrites() => _viewModel.FlushWrites();
+
     protected override void OnClosed(EventArgs e)
     {
         EndHold(commit: false);
         _splitSave.Stop();
         SaveSplit();
         _timer.Stop();
+        try
+        {
+            _viewModel.FlushWrites();
+        }
+        catch (Exception ex)
+        {
+            _viewModel.Status = "Review file was not written. " + ex.Message;
+        }
+
         _clock.Dispose();
         base.OnClosed(e);
     }

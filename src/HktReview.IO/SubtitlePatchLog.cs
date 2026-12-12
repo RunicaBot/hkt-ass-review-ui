@@ -11,8 +11,23 @@ public sealed class SubtitlePatchLog : ISubtitlePatchLog
     public IReadOnlyList<PatchOp> Read(string showDirectory)
     {
         MoveLegacyIntoReview(showDirectory);
-        var path = Path.Combine(showDirectory, ShowPaths.SubtitlePatch);
-        return ReadFile(path).Ops;
+        var canonical = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SubtitlePatch));
+        var history = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SubtitleHistory));
+        MigrateLegacy(canonical, history);
+        if (File.Exists(history) && new FileInfo(history).Length > 0)
+        {
+            return PatchCollapse.Latest(JsonlLog.Read<PatchOp>(history)).ToList();
+        }
+
+        return ReadFile(canonical).Ops;
+    }
+
+    /// <summary>Canonical <c>review_decisions.jsonl</c> lines for an already collapsed op list.</summary>
+    public static IReadOnlyList<string> CanonicalLines(IReadOnlyList<PatchOp> collapsed, ExportContext context)
+    {
+        var lines = new List<string> { JsonSerializer.Serialize(context.Header(), ReviewJson.Options) };
+        lines.AddRange(collapsed.Select(op => JsonSerializer.Serialize(op, ReviewJson.Options)));
+        return lines;
     }
 
     public ExportHeader? ReadHeader(string showDirectory)
