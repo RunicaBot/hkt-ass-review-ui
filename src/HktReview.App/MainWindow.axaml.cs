@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         _viewModel.ActiveRowChanged += OnActiveRowChanged;
         _viewModel.RowsStructureChanging += (_, _) => SaveCueScroll();
         _viewModel.RowsStructureChanged += (_, _) => RestoreCueScroll();
+        _viewModel.RowFollowed += (_, follow) => FollowRow(follow);
         if (this.FindControl<Slider>("TransportSlider") is { } slider)
         {
             slider.AddHandler(InputElement.PointerPressedEvent, OnTransportPointerPressed, RoutingStrategies.Tunnel);
@@ -333,6 +334,26 @@ public partial class MainWindow : Window
 
         _viewModel.AcceptHint(row);
         e.Handled = true;
+    }
+
+    private void FollowRow(RowFollow follow)
+    {
+        if (this.FindControl<DataGrid>("CueGrid") is not { } grid)
+        {
+            return;
+        }
+
+        // The grid selects the last row when the selected item is removed.
+        // Apply the caret again after that update, and put keyboard focus back on the grid.
+        Dispatcher.UIThread.Post(() =>
+        {
+            grid.SelectedItem = follow.Row;
+            grid.ScrollIntoView(follow.Row, null);
+            if (follow.Focus)
+            {
+                grid.Focus();
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void OnActiveRowChanged(object? sender, CueRow? row)

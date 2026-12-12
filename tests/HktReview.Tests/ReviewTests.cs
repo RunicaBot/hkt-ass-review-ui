@@ -629,7 +629,7 @@ public class ReviewTests
         Assert.Same(rows[0], view.Rows[0]);
         Assert.Same(rows[2], view.Rows[1]);
         Assert.Same(rows[3], view.Rows[2]);
-        Assert.Null(view.Selected);
+        Assert.Same(rows[2], view.Selected);
 
         view.Selected = view.Rows[0];
         view.SyncPlayhead();
@@ -1770,7 +1770,7 @@ public class ReviewTests
         Assert.Contains("Over here", view.Rows[1].Text);
         Assert.Equal("Kokoha Fujino", view.Rows[0].NameText);
         Assert.True(view.Rows[0].Reviewed);
-        Assert.Equal("0:00:01.00", view.Selected!.Cue.Identity);
+        Assert.Equal("0:00:03.20", view.Selected!.Cue.Identity);
 
         view.Selected = view.Rows[4];
         view.DeleteCommand.Execute(null);
@@ -3313,6 +3313,75 @@ public class ReviewTests
             var stored = File.ReadAllText(Path.Combine(directory, OverlapReviewStore.StatePath));
             Assert.Contains("speaker_change", stored);
             Assert.DoesNotContain("real_overlap", stored);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void EditsKeepTheCaretOnTheLineThatBelongsThere()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, clock) = OpenView(deferWrites: true, writes: queue);
+            var followed = new List<RowFollow>();
+            view.RowFollowed += (_, follow) => followed.Add(follow);
+
+            var third = view.Rows[2];
+            view.Selected = view.Rows[1];
+            view.DeleteCommand.Execute(null);
+            Assert.Same(third, view.Selected);
+            Assert.Equal("0:00:05.00", view.Selected!.Cue.Identity);
+            Assert.True(followed[^1].Focus);
+            Assert.Same(third, followed[^1].Row);
+
+            var last = view.Rows[^1];
+            var beforeLast = view.Rows[^2];
+            view.Selected = last;
+            view.DeleteCommand.Execute(null);
+            Assert.Same(beforeLast, view.Selected);
+            Assert.DoesNotContain(view.Rows, row => ReferenceEquals(row, last));
+
+            view.FlushWrites();
+            Assert.Same(beforeLast, view.Selected);
+
+            view.UndoDelete();
+            Assert.Equal("0:00:10.00", view.Selected!.Cue.Identity);
+            Assert.True(followed[^1].Focus);
+
+            view.Selected = view.Rows[0];
+            view.SyncPlayhead();
+            clock.PositionSeconds = 2;
+            var first = view.Rows[0];
+            view.SplitCommand.Execute(null);
+            Assert.Same(first, view.Selected);
+            Assert.Equal(0, view.Selected!.Cue.SubOrder);
+
+            view.MergeCommand.Execute(null);
+            Assert.Equal("0:00:01.00", view.Selected!.Cue.Identity);
+            view.UndoMerge();
+            Assert.Equal("0:00:02.00", view.Selected!.Cue.Identity);
+
+            view.SyncPlayhead();
+            clock.PositionSeconds = 6.5;
+            view.SelectedSpeaker = "Kokoha Eguchi";
+            view.EditorText = "Inserted line";
+            view.InsertCommand.Execute(null);
+            Assert.Equal("Inserted line", view.Selected!.Text);
+
+            var moving = view.Rows.Single(row => row.Cue.Identity == "0:00:08.00");
+            view.Selected = moving;
+            view.PreviewNudgeEdge(startEdge: true, -3.10);
+            view.CommitRetimeGesture();
+            Assert.Same(moving, view.Selected);
+            Assert.Equal("0:00:04.90", moving.Start);
+            Assert.Same(moving, followed[^1].Row);
+            view.FlushWrites();
+            Assert.Same(moving, view.Selected);
         }
         finally
         {

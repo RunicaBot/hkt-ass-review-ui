@@ -185,6 +185,9 @@ public sealed class MainWindowViewModel : Observable
 
     public event EventHandler? RowsStructureChanged;
 
+    /// <summary>The row the caret should stay on after an edit. The grid scrolls it into view and can take keyboard focus back.</summary>
+    public event EventHandler<RowFollow>? RowFollowed;
+
     public RelayCommand PlayCommand { get; }
 
     public RelayCommand SpeedDownCommand { get; }
@@ -1251,21 +1254,12 @@ public sealed class MainWindowViewModel : Observable
                 return;
             }
 
-            if (Rows.All(row => row.Cue.Identity != target.Start) && target.WithStart is { Length: > 0 } absorbed)
+            var restored = undo.Undo == PatchOpKind.UndoMerge && target.WithStart is { Length: > 0 } absorbed
+                ? Rows.FirstOrDefault(row => row.Cue.Identity == absorbed)
+                : Rows.FirstOrDefault(row => row.Cue.Identity == target.Start);
+            if (restored is not null)
             {
-                var restored = Rows.FirstOrDefault(row => row.Cue.Identity == absorbed);
-                if (restored is not null)
-                {
-                    Selected = restored;
-                }
-            }
-            else
-            {
-                var primary = Rows.FirstOrDefault(row => row.Cue.Identity == target.Start);
-                if (primary is not null && !ReferenceEquals(Selected, primary))
-                {
-                    Selected = primary;
-                }
+                Follow(restored, focus: true);
             }
         }
         catch (Exception ex)
@@ -1458,7 +1452,7 @@ public sealed class MainWindowViewModel : Observable
 
             _patches.Append(_showDirectory, result.Op, CurrentExport());
             _ops = _patches.Read(_showDirectory).ToList();
-            var warnings = Rebuild(identity);
+            var warnings = Rebuild(identity, result.Op);
             Status = warnings.Count > 0
                 ? string.Join(" ", warnings)
                 : $"Wrote {verb} to {ShowPaths.SubtitlePatch}.";
@@ -2076,7 +2070,7 @@ public sealed class MainWindowViewModel : Observable
         NotifySelection();
     }
 
-    private IReadOnlyList<string> Rebuild(string? reselect)
+    private IReadOnlyList<string> Rebuild(string? reselect, PatchOp? op = null)
     {
         var fold = CueFold.Apply(_assCues, LiveOps());
         lock (_modelGate)
@@ -2099,11 +2093,11 @@ public sealed class MainWindowViewModel : Observable
         }
 
         RefreshSpeakers();
-        ApplyRows(fold.Cues, reselect);
+        ApplyRows(fold.Cues, reselect, op);
         return fold.Warnings;
     }
 
-    private void ApplyRows(IReadOnlyList<EffectiveCue> cues, string? reselect)
+    private void ApplyRows(IReadOnlyList<EffectiveCue> cues, string? reselect, PatchOp? op = null)
     {
         Dictionary<string, Queue<CueRow>> pool = [with(capacity: Rows.Count)];
         foreach (var row in Rows)
@@ -2161,11 +2155,19 @@ public sealed class MainWindowViewModel : Observable
 
         RowsStructureChanging?.Invoke(this, EventArgs.Empty);
         var keep = _selected;
+        var parked = op?.Op == PatchOpKind.Delete ? Successor(keep) : null;
+        if (parked is not null)
+        {
+            Selected = parked;
+            keep = parked;
+        }
+
         _restoring = true;
         AlignRows(next);
         if (keep is not null && !Rows.Contains(keep))
         {
             keep = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
+            keep ??= parked;
         }
 
         if (_lastActive is not null && !Rows.Contains(_lastActive))
@@ -2183,6 +2185,7 @@ public sealed class MainWindowViewModel : Observable
 
         RefreshDetail();
         RowsStructureChanged?.Invoke(this, EventArgs.Empty);
+        Settle(op, keep);
     }
 
     private void AlignRows(List<CueRow> next) => Align(Rows, next);
@@ -2392,6 +2395,7 @@ public sealed class MainWindowViewModel : Observable
         RestoreSelection(keep);
         _restoring = false;
         RowsStructureChanged?.Invoke(this, EventArgs.Empty);
+        Follow(row, focus: false);
     }
 
     private static int RowIndex(ObservableCollection<CueRow> rows, CueRow row)
@@ -2453,10 +2457,21 @@ public sealed class MainWindowViewModel : Observable
 
         if (edit.Refold)
         {
-            return Rebuild(reselect);
+            return Rebuild(reselect, op);
         }
 
-        var keep = _selected;
+        var anchor = _selected;
+        CueRow? parked = null;
+        if (op.Op == PatchOpKind.Delete)
+        {
+            parked = Successor(anchor);
+            if (parked is not null)
+            {
+                Selected = parked;
+            }
+        }
+
+        var keep = parked ?? _selected;
         if (edit.Removed.Count > 0)
         {
             var gone = new HashSet<string>(edit.Removed, StringComparer.Ordinal);
@@ -2507,14 +2522,110 @@ public sealed class MainWindowViewModel : Observable
         }
         if (keep is not null && !Rows.Contains(keep))
         {
-            var restored = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
-            _restoring = true;
-            Selected = restored ?? Rows.FirstOrDefault();
-            _restoring = false;
+            keep = reselect is null ? null : Rows.FirstOrDefault(row => row.Cue.Identity == reselect);
         }
 
+        Settle(op, keep ?? anchor);
         RefreshDetail();
         return edit.Warnings;
+    }
+
+    /// <summary>
+    /// The next visible line, or the previous one when <paramref name="row"/> is the last line.
+    /// </summary>
+    private CueRow? Successor(CueRow? row)
+    {
+        if (row is null)
+        {
+            return null;
+        }
+
+        var list = VisibleRows.Contains(row) ? (IReadOnlyList<CueRow>)VisibleRows : Rows;
+        var index = -1;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (ReferenceEquals(list[i], row))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            return null;
+        }
+
+        if (index + 1 < list.Count)
+        {
+            return list[index + 1];
+        }
+
+        return index > 0 ? list[index - 1] : null;
+    }
+
+    private void Settle(PatchOp? op, CueRow? keep)
+    {
+        if (op is null || !TracksCaret(op.Op))
+        {
+            return;
+        }
+
+        var row = op.Op switch
+        {
+            PatchOpKind.Delete => keep is not null && Rows.Contains(keep) ? keep : null,
+            PatchOpKind.Split => Shown(op.Start, 0) ?? keep,
+            PatchOpKind.Merge => Shown(op.Start, 0) ?? keep,
+            PatchOpKind.Insert => Shown(op.Start, 0),
+            PatchOpKind.UndoDelete => Shown(op.Start, 0),
+            PatchOpKind.UndoMerge => (string.IsNullOrEmpty(op.WithStart) ? null : Shown(op.WithStart, 0)) ?? Shown(op.Start, 0),
+            PatchOpKind.Retime => keep is not null && Rows.Contains(keep) ? keep : Shown(op.Start, 0),
+            _ => null,
+        };
+        if (row is not null)
+        {
+            Follow(row, focus: true);
+        }
+    }
+
+    private static bool TracksCaret(PatchOpKind op) => op is
+        PatchOpKind.Delete or PatchOpKind.Split or PatchOpKind.Merge or PatchOpKind.Insert
+        or PatchOpKind.Retime or PatchOpKind.UndoDelete or PatchOpKind.UndoMerge;
+
+    private CueRow? Shown(string? identity, int subOrder)
+    {
+        if (string.IsNullOrEmpty(identity))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            if (Rows[i].Cue.Identity == identity && Rows[i].Cue.SubOrder == subOrder)
+            {
+                return Rows[i];
+            }
+        }
+
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            if (Rows[i].Cue.Identity == identity)
+            {
+                return Rows[i];
+            }
+        }
+
+        return null;
+    }
+
+    private void Follow(CueRow row, bool focus)
+    {
+        if (!ReferenceEquals(_selected, row))
+        {
+            Selected = row;
+        }
+
+        RowFollowed?.Invoke(this, new RowFollow(row, focus));
     }
 
     private bool ReviewedFor(PatchOp op, EffectiveCue cue, CueRow? row, SpeakerDecision? decision)
@@ -3379,3 +3490,6 @@ public sealed class MainWindowViewModel : Observable
     private static string ResolveInside(string root, string path) =>
         Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
 }
+
+/// <summary>Where the cue list should put the caret after an edit.</summary>
+public readonly record struct RowFollow(CueRow Row, bool Focus);
