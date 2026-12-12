@@ -109,7 +109,7 @@ public static class CueFold
             .ThenBy(cue => cue.SubOrder)
             .ToList();
 
-        return new FoldResult(displayed, warnings, spent);
+        return new FoldResult(displayed, warnings, spent, nextOrder);
     }
 
     private static void Retime(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)

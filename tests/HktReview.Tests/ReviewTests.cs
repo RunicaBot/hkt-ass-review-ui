@@ -3044,6 +3044,359 @@ public class ReviewTests
         }
     }
 
+    [Fact]
+    public void CollapsedLogMatchesAFullCollapse()
+    {
+        var ops = MixedOps();
+        ops.Add(ReviewEditor.Undo(ops.Last(op => op.Op == PatchOpKind.Delete), PatchOpKind.UndoDelete).Op!);
+        ops.Add(ReviewEditor.Undo(ops.Last(op => op.Op == PatchOpKind.Merge), PatchOpKind.UndoMerge).Op!);
+        var log = new CollapsedLog();
+        foreach (var op in ops)
+        {
+            log.Add(op);
+        }
+
+        Assert.Equal(
+            PatchCollapse.Latest(ops).Select(Wire),
+            log.Materialize().Select(Wire));
+        Assert.Null(log.Last(PatchOpKind.Merge));
+        Assert.Null(log.Last(PatchOpKind.Delete));
+    }
+
+    [Fact]
+    public void CueEditMatchesAFullFold()
+    {
+        var ass = MixedAss();
+        var ops = MixedOps();
+        var folded = CueFold.Apply(ass, ops);
+        var cues = CueFold.Apply(ass, Array.Empty<PatchOp>()).Cues.ToList();
+        var spent = new HashSet<string>(StringComparer.Ordinal);
+        var next = ass.Length;
+        foreach (var op in ops)
+        {
+            var edit = CueEdit.Apply(cues, spent, op, ref next);
+            Assert.False(edit.Refold);
+        }
+
+        Assert.Equal(folded.Cues.Select(Shown), cues.Select(Shown));
+        Assert.Equal(folded.NextOrder, next);
+        Assert.Equal(folded.SpentIdentities.OrderBy(item => item, StringComparer.Ordinal), spent.OrderBy(item => item, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void TextEditDoesNotRereadALargeHistory()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenLarge(queue);
+            view.FlushWrites();
+            var appends = queue.AppendedLines;
+            var row = view.Rows[0];
+            view.Selected = row;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 20; i++)
+            {
+                view.EditorText = "Line " + i;
+                view.SetTextCommand.Execute(null);
+            }
+
+            var note = view.Rows.Single(item => item.Cue.Kind == CueKind.Note);
+            view.Selected = note;
+            view.EditorText = "Noted line";
+            view.SetTextCommand.Execute(null);
+            watch.Stop();
+            Assert.Equal("Line 19", row.Text);
+            Assert.Equal("Noted line", note.Text);
+            Assert.True(watch.ElapsedMilliseconds < 400, $"text edits took {watch.ElapsedMilliseconds} ms with a 7200-line history");
+            view.FlushWrites();
+            Assert.Equal(21, queue.AppendedLines - appends);
+            Assert.Contains("\"op\":\"set_text\"", File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory)));
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LineNoteDoesNotRereadALargeHistory()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenLarge(queue);
+            view.FlushWrites();
+            var appends = queue.AppendedLines;
+            var row = view.Rows[0];
+            view.Selected = row;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 10; i++)
+            {
+                view.LineNoteText = "note " + i;
+                view.AddLineNoteCommand.Execute(null);
+            }
+
+            for (var i = 0; i < 10; i++)
+            {
+                view.LineNotes[0].EditCommand.Execute(null);
+                view.LineNoteText = "edited " + i;
+                view.AddLineNoteCommand.Execute(null);
+            }
+
+            var note = view.Rows.Single(item => item.Cue.Kind == CueKind.Note);
+            view.Selected = note;
+            view.LineNoteText = "aside";
+            view.AddLineNoteCommand.Execute(null);
+            watch.Stop();
+            Assert.Equal("edited 0", row.Cue.LineNotes[0]);
+            Assert.Equal("edited 9", row.Cue.LineNotes[^1]);
+            Assert.Equal(10, row.Cue.LineNotes.Count);
+            Assert.DoesNotContain("note 0", row.Cue.LineNotes);
+            Assert.Equal("aside", note.Cue.Notes);
+            Assert.True(watch.ElapsedMilliseconds < 400, $"line notes took {watch.ElapsedMilliseconds} ms with a 7200-line history");
+            view.FlushWrites();
+            Assert.Equal(31, queue.AppendedLines - appends);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void RetimeDoesNotRereadALargeHistory()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, clock) = OpenLarge(queue);
+            view.FlushWrites();
+            var appends = queue.AppendedLines;
+            var row = view.Rows[0];
+            view.Selected = row;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 20; i++)
+            {
+                view.NudgeForwardFineCommand.Execute(null);
+            }
+
+            watch.Stop();
+            Assert.Equal("0:00:01.20", row.Start);
+            Assert.True(watch.ElapsedMilliseconds < 400, $"retimes took {watch.ElapsedMilliseconds} ms with a 7200-line history");
+
+            clock.PositionSeconds = 2;
+            view.PreviewNudge(moveStart: true, moveEnd: true, 0.05);
+            view.CommitRetimeGesture();
+            Assert.Equal("0:00:01.25", row.Start);
+            view.FlushWrites();
+            Assert.Equal(21, queue.AppendedLines - appends);
+            var canonical = new SubtitlePatchLog().Read(view.ShowDirectory!);
+            var retime = Assert.Single(canonical, op => op.Op == PatchOpKind.Retime);
+            Assert.Equal("0:00:01.25", retime.NewStart);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TimestampResetDoesNotRereadALargeHistory()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenLarge(queue);
+            view.FlushWrites();
+            var appends = queue.AppendedLines;
+            var row = view.Rows[0];
+            view.Selected = row;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 20; i++)
+            {
+                view.NudgeForwardFineCommand.Execute(null);
+                view.ResetTimestamp(row, start: true);
+            }
+
+            watch.Stop();
+            Assert.Equal("0:00:01.00", row.Start);
+            Assert.Equal("0:00:03.40", row.End);
+            Assert.True(row.Cue.WasRetimed);
+            Assert.True(watch.ElapsedMilliseconds < 400, $"timestamp resets took {watch.ElapsedMilliseconds} ms with a 7200-line history");
+            view.FlushWrites();
+            Assert.Equal(40, queue.AppendedLines - appends);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void StructuralEditsDoNotRereadALargeHistory()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, clock) = OpenLarge(queue);
+            view.FlushWrites();
+            var appends = queue.AppendedLines;
+            view.Selected = view.Rows[0];
+            view.SyncPlayhead();
+            clock.PositionSeconds = 2;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            view.SplitCommand.Execute(null);
+            Assert.Equal(6, view.Rows.Count);
+            Assert.True(view.Rows[0].Reviewed);
+            Assert.True(view.Rows[1].Reviewed);
+            view.MergeCommand.Execute(null);
+            Assert.Equal(5, view.Rows.Count);
+            view.SyncPlayhead();
+            clock.PositionSeconds = 6.5;
+            view.SelectedSpeaker = "Kokoha Eguchi";
+            view.EditorText = "Inserted line";
+            view.InsertCommand.Execute(null);
+            var inserted = Assert.Single(view.Rows, row => row.Text == "Inserted line");
+            view.Selected = inserted;
+            view.DeleteCommand.Execute(null);
+            watch.Stop();
+            Assert.Equal(5, view.Rows.Count);
+            Assert.DoesNotContain(view.Rows, row => row.Text == "Inserted line");
+            Assert.True(watch.ElapsedMilliseconds < 400, $"structural edits took {watch.ElapsedMilliseconds} ms with a 7200-line history");
+            view.FlushWrites();
+            Assert.InRange(queue.AppendedLines - appends, 4, 8);
+            var history = File.ReadAllText(Path.Combine(view.ShowDirectory!, ShowPaths.SubtitleHistory));
+            Assert.Contains("\"op\":\"split\"", history);
+            Assert.Contains("\"op\":\"merge\"", history);
+            Assert.Contains("\"op\":\"insert\"", history);
+            Assert.Contains("\"op\":\"delete\"", history);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void OverlapMarksCoalesceToOneRewrite()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var directory = CopySample();
+            File.WriteAllText(
+                Path.Combine(directory, OverlapReviewStore.FileName),
+                """
+                cue_start	cue_end	segment	text	ja_text	main_speaker	main_confidence	second_voice	change_from	change_to	change_time	conf	margin	sl	sr	n_cands	source_mode	cat
+                0:00:01.00	0:00:03.20	intro	Hello	こんにちは	Kokoha Eguchi	medium	Yuka Akiyoshi	Kokoha Eguchi	Yuka Akiyoshi	0:00:02.50	0.5	0.1	0.5	0.4	1	bankonly	clean
+
+                """);
+            var view = OpenView(directory: directory, deferWrites: true, writes: queue).View;
+            var item = Assert.Single(view.OverlapItems);
+            queue.HoldWrites();
+            var before = queue.RewrittenFiles;
+            for (var i = 0; i < 10; i++)
+            {
+                item.Verdict = i % 2 == 0 ? "real_overlap" : "speaker_change";
+            }
+
+            Assert.Equal(before, queue.RewrittenFiles);
+            queue.ReleaseWrites();
+            view.FlushWrites();
+            Assert.Equal(1, queue.RewrittenFiles - before);
+            var stored = File.ReadAllText(Path.Combine(directory, OverlapReviewStore.StatePath));
+            Assert.Contains("speaker_change", stored);
+            Assert.DoesNotContain("real_overlap", stored);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    private static (MainWindowViewModel View, FakeClock Clock) OpenLarge(ReviewWriteQueue queue)
+    {
+        var directory = CopySample();
+        var history = Path.Combine(directory, ShowPaths.SubtitleHistory);
+        Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+        var patch = new System.Text.StringBuilder();
+        for (var i = 0; i < 7200; i++)
+        {
+            patch.Append("{\"op\":\"note\",\"start\":\"9:00:00.00\",\"comment\":\"n").Append(i).Append("\"}\n");
+        }
+
+        File.WriteAllText(history, patch.ToString());
+        return OpenView(directory: directory, deferWrites: true, writes: queue);
+    }
+
+    private static AssCue[] MixedAss() =>
+    [
+        Sample("0:00:01.00", "0:00:03.20", "A", "Hello"),
+        Sample("0:00:04.00", "0:00:06.00", "B", "Next"),
+        Sample("0:00:08.00", "0:00:09.00", "Note", "Top", "Note"),
+    ];
+
+    private static List<PatchOp> MixedOps()
+    {
+        var ass = MixedAss();
+        var ops = new List<PatchOp>();
+        EffectiveCue At(string identity) => CueFold.Apply(ass, ops).Cues.Single(cue => cue.Identity == identity);
+        void Push(EditResult result)
+        {
+            Assert.True(result.Ok, result.Error);
+            ops.Add(result.Op!);
+        }
+
+        Push(ReviewEditor.SetText(At("0:00:01.00"), "One"));
+        Push(ReviewEditor.SetText(At("0:00:01.00"), "Two"));
+        Push(ReviewEditor.AddNote(At("0:00:01.00"), "keep"));
+        Push(ReviewEditor.AddNote(At("0:00:01.00"), "drop"));
+        Push(ReviewEditor.DeleteNote(At("0:00:01.00"), "drop", 1));
+        Push(ReviewEditor.NudgeEdge(At("0:00:01.00"), start: true, 0.20));
+        Push(ReviewEditor.ResetEdge(At("0:00:01.00"), start: true));
+        Push(ReviewEditor.SetText(At("0:00:08.00"), "Noted"));
+        Push(ReviewEditor.AddNote(At("0:00:08.00"), "on the note line"));
+        Push(ReviewEditor.Split(At("0:00:01.00"), 1.6, null, "second half"));
+        var folded = CueFold.Apply(ass, ops).Cues;
+        Push(ReviewEditor.Merge(folded.Single(cue => cue.Identity == "0:00:04.00"), folded.Single(cue => cue.Identity == "0:00:08.00")));
+        var inserted = ReviewEditor.Insert(CueFold.Apply(ass, ops).Cues, CueFold.Apply(ass, ops).SpentIdentities, 7.0, "Inserted", "A", note: false);
+        Push(inserted);
+        Push(ReviewEditor.Delete(CueFold.Apply(ass, ops).Cues.Single(cue => cue.Text == "Inserted")));
+        return ops;
+    }
+
+    private static string Wire(PatchOp op) =>
+        System.Text.RegularExpressions.Regex.Replace(
+            JsonSerializer.Serialize(op, ReviewJson.Options),
+            "\"at\":\"[^\"]*\"",
+            "\"at\":\"\"");
+
+    private static string Shown(EffectiveCue cue) =>
+        string.Join(
+            "|",
+            cue.Identity,
+            cue.CueId,
+            cue.Order,
+            cue.SubOrder,
+            cue.DisplayStart,
+            cue.DisplayEnd,
+            cue.SourceEnd,
+            cue.Style,
+            cue.Name,
+            cue.Guest,
+            cue.Text,
+            cue.Kind,
+            cue.WasRetimed,
+            cue.Notes,
+            string.Join("\u001f", cue.LineNotes));
+
     private static HashSet<string> ZipNames(string path)
     {
         using var zip = System.IO.Compression.ZipFile.OpenRead(path);
