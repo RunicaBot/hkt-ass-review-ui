@@ -3322,6 +3322,66 @@ public class ReviewTests
     }
 
     [Fact]
+    public void DeleteNeverSelectsTheLastRowOnTheWay()
+    {
+        var (view, _) = OpenView(deferWrites: true);
+        var deleted = view.Rows[1];
+        var next = view.Rows[2];
+        var last = view.Rows[^1];
+        view.Selected = deleted;
+        var selected = new List<string?>();
+        var scrolled = new List<string?>();
+        var actions = new List<NotifyCollectionChangedAction>();
+        var gridSelection = view.Selected;
+        var removes = new List<(int Index, string Identity)>();
+
+        void NoteSelection() => selected.Add(gridSelection?.Cue.Identity);
+
+        view.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.Selected))
+            {
+                gridSelection = view.Selected;
+                NoteSelection();
+            }
+        };
+        view.VisibleRows.CollectionChanged += (_, e) =>
+        {
+            actions.Add(e.Action);
+            if (e.Action != NotifyCollectionChangedAction.Remove || e.OldItems is not [CueRow removed])
+            {
+                return;
+            }
+
+            removes.Add((e.OldStartingIndex, removed.Cue.Identity));
+            // A DataGrid that loses its selected item selects the last row and scrolls there.
+            if (ReferenceEquals(removed, gridSelection))
+            {
+                gridSelection = view.VisibleRows.Count == 0 ? null : view.VisibleRows[^1];
+                NoteSelection();
+                scrolled.Add(gridSelection?.Cue.Identity);
+            }
+        };
+        view.RowFollowed += (_, follow) =>
+        {
+            if (follow.Scroll)
+            {
+                scrolled.Add(follow.Row.Cue.Identity);
+            }
+        };
+
+        NoteSelection();
+        view.DeleteCommand.Execute(null);
+
+        Assert.Same(next, view.Selected);
+        Assert.Equal([NotifyCollectionChangedAction.Remove], actions);
+        Assert.Equal([(1, deleted.Cue.Identity)], removes);
+        Assert.DoesNotContain(last.Cue.Identity, selected);
+        Assert.DoesNotContain(last.Cue.Identity, scrolled);
+        Assert.Equal([deleted.Cue.Identity, next.Cue.Identity], selected);
+    }
+
+    [Fact]
     public void EditsKeepTheCaretOnTheLineThatBelongsThere()
     {
         var queue = new ReviewWriteQueue();

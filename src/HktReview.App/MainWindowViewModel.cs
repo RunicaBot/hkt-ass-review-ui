@@ -1259,7 +1259,7 @@ public sealed class MainWindowViewModel : Observable
                 : Rows.FirstOrDefault(row => row.Cue.Identity == target.Start);
             if (restored is not null)
             {
-                Follow(restored, focus: true);
+                Follow(restored, focus: true, scroll: true);
             }
         }
         catch (Exception ex)
@@ -2190,46 +2190,59 @@ public sealed class MainWindowViewModel : Observable
 
     private void AlignRows(List<CueRow> next) => Align(Rows, next);
 
-    private static void Align(ObservableCollection<CueRow> rows, List<CueRow> next)
+    /// <summary>
+    /// Makes <paramref name="rows"/> match <paramref name="next"/> without taking the selected row out.
+    /// A row that is leaving is removed at the index where it sits, so the grid gets one Remove there.
+    /// A row that is only changing place is not removed: this DataGrid ignores
+    /// <see cref="ObservableCollection{T}.Move"/>, and removing the selected row makes it select the last row.
+    /// Neighbors are what get removed and inserted, which slides the selected row into its new index.
+    /// </summary>
+    private void Align(ObservableCollection<CueRow> rows, List<CueRow> next)
     {
-        var index = 0;
-        while (index < next.Count)
+        var wanted = new HashSet<CueRow>(next, ReferenceEqualityComparer.Instance);
+        var pinned = _selected is not null && wanted.Contains(_selected) ? _selected : null;
+        for (var i = rows.Count - 1; i >= 0; i--)
         {
-            if (index < rows.Count && ReferenceEquals(rows[index], next[index]))
+            if (!wanted.Contains(rows[i]))
             {
-                index++;
+                rows.RemoveAt(i);
+            }
+        }
+
+        var budget = next.Count * next.Count + 1;
+        for (var i = 0; i < next.Count; i++)
+        {
+            if (--budget < 0)
+            {
+                break;
+            }
+
+            if (i < rows.Count && ReferenceEquals(rows[i], next[i]))
+            {
                 continue;
             }
 
-            var existing = -1;
-            for (var scan = index + 1; scan < rows.Count; scan++)
+            var existing = RowIndex(rows, next[i]);
+            if (existing < 0)
             {
-                if (ReferenceEquals(rows[scan], next[index]))
-                {
-                    existing = scan;
-                    break;
-                }
+                rows.Insert(i, next[i]);
+                continue;
             }
 
-            if (existing >= 0)
+            if (!ReferenceEquals(rows[existing], pinned))
             {
-                // DataGrid does not apply a Move notification, so a retime that
-                // passes a neighbor would leave the old visual order.
-                var row = rows[existing];
+                var item = rows[existing];
                 rows.RemoveAt(existing);
-                rows.Insert(index, row);
-            }
-            else
-            {
-                rows.Insert(index, next[index]);
+                rows.Insert(i, item);
+                continue;
             }
 
-            index++;
-        }
-
-        while (rows.Count > next.Count)
-        {
-            rows.RemoveAt(next.Count);
+            // The selected row belongs here and is further down. Slide the other row past it.
+            var displaced = rows[i];
+            rows.RemoveAt(i);
+            var pinnedAt = RowIndex(rows, pinned!);
+            rows.Insert(pinnedAt < 0 ? i : pinnedAt + 1, displaced);
+            i--;
         }
     }
 
@@ -2382,20 +2395,24 @@ public sealed class MainWindowViewModel : Observable
         _restoring = true;
         if (rowsFrom >= 0 && rowsFrom != rowsTarget)
         {
-            Rows.RemoveAt(rowsFrom);
-            Rows.Insert(rowsTarget, row);
+            var next = Rows.ToList();
+            next.RemoveAt(rowsFrom);
+            next.Insert(rowsTarget, row);
+            Align(Rows, next);
         }
 
         if (visibleFrom >= 0 && visibleFrom != visibleTarget)
         {
-            VisibleRows.RemoveAt(visibleFrom);
-            VisibleRows.Insert(visibleTarget, row);
+            var next = VisibleRows.ToList();
+            next.RemoveAt(visibleFrom);
+            next.Insert(visibleTarget, row);
+            Align(VisibleRows, next);
         }
 
         RestoreSelection(keep);
         _restoring = false;
         RowsStructureChanged?.Invoke(this, EventArgs.Empty);
-        Follow(row, focus: false);
+        Follow(row, focus: false, scroll: true);
     }
 
     private static int RowIndex(ObservableCollection<CueRow> rows, CueRow row)
@@ -2582,11 +2599,12 @@ public sealed class MainWindowViewModel : Observable
             PatchOpKind.Retime => keep is not null && Rows.Contains(keep) ? keep : Shown(op.Start, 0),
             _ => null,
         };
-        if (row is not null)
-        {
-            Follow(row, focus: true);
+            if (row is not null)
+            {
+                var scroll = op.Op is PatchOpKind.Insert or PatchOpKind.UndoDelete or PatchOpKind.UndoMerge or PatchOpKind.Retime;
+                Follow(row, focus: true, scroll);
+            }
         }
-    }
 
     private static bool TracksCaret(PatchOpKind op) => op is
         PatchOpKind.Delete or PatchOpKind.Split or PatchOpKind.Merge or PatchOpKind.Insert
@@ -2618,14 +2636,14 @@ public sealed class MainWindowViewModel : Observable
         return null;
     }
 
-    private void Follow(CueRow row, bool focus)
+    private void Follow(CueRow row, bool focus, bool scroll)
     {
         if (!ReferenceEquals(_selected, row))
         {
             Selected = row;
         }
 
-        RowFollowed?.Invoke(this, new RowFollow(row, focus));
+        RowFollowed?.Invoke(this, new RowFollow(row, focus, scroll));
     }
 
     private bool ReviewedFor(PatchOp op, EffectiveCue cue, CueRow? row, SpeakerDecision? decision)
@@ -3492,4 +3510,4 @@ public sealed class MainWindowViewModel : Observable
 }
 
 /// <summary>Where the cue list should put the caret after an edit.</summary>
-public readonly record struct RowFollow(CueRow Row, bool Focus);
+public readonly record struct RowFollow(CueRow Row, bool Focus, bool Scroll);

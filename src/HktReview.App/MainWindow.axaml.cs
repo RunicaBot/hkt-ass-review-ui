@@ -343,12 +343,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        // The grid selects the last row when the selected item is removed.
-        // Apply the caret again after that update, and put keyboard focus back on the grid.
+        // Selection is already the row that stays. Focus returns to the grid.
+        // Scroll only when that row may have left the view. Do not assign SelectedItem again.
         Dispatcher.UIThread.Post(() =>
         {
-            grid.SelectedItem = follow.Row;
-            grid.ScrollIntoView(follow.Row, null);
+            if (follow.Scroll)
+            {
+                grid.ScrollIntoView(follow.Row, null);
+            }
+
             if (follow.Focus)
             {
                 grid.Focus();
