@@ -89,15 +89,18 @@ public sealed class OverlapReviewStore
     public void WriteState(string showDirectory, IEnumerable<OverlapReview> reviews)
     {
         var path = Path.Combine(showDirectory, StatePath);
-        var lines = reviews
+        JsonlLog.ReplaceRaw(path, StateLines(reviews));
+    }
+
+    /// <summary>Canonical overlap lines. Empty reviews are omitted, same as <see cref="WriteState"/>.</summary>
+    public static IEnumerable<string> StateLines(IEnumerable<OverlapReview> reviews) =>
+        reviews
             .Where(review => OverlapVerdicts.Wire(review.Verdict).Length > 0
                 || review.LineSpeaker.Length > 0
                 || review.CutOffSpeaker.Length > 0
                 || review.StackSub.Length > 0
                 || review.Note.Length > 0)
             .Select(review => JsonSerializer.Serialize(OverlapStateLine.From(review), ReviewJson.Options));
-        JsonlLog.ReplaceRaw(path, lines);
-    }
 
     public string WriteExport(string showDirectory, IReadOnlyList<OverlapItem> items, IReadOnlyDictionary<string, OverlapReview> reviews)
     {

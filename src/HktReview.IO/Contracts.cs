@@ -56,6 +56,12 @@ public interface ISpeakerDecisionLog
     void Append(string showDirectory, SpeakerDecision decision, ExportContext? context = null);
 
     /// <summary>
+    /// Canonical file lines for the latest decision per cue. The background writer uses this
+    /// instead of rereading the history on every click.
+    /// </summary>
+    IReadOnlyList<string> CanonicalLines(IReadOnlyList<SpeakerDecision> latestInWriteOrder, ExportContext context);
+
+    /// <summary>
     /// Appends a <c>delete_note</c> audit line and rewrites the canonical decision without <c>note</c>.
     /// </summary>
     void AppendNoteDeletion(string showDirectory, SpeakerDecision decision, ExportContext? context = null);

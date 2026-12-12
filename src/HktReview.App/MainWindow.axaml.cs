@@ -34,11 +34,13 @@ public partial class MainWindow : Window
             new HktReview.IO.SubtitlePatchLog(),
             new HktReview.IO.SpeakerHintSource(),
             new HktReview.IO.SpeakerDecisionLog(),
-            new HktReview.IO.SessionStore());
+            new HktReview.IO.SessionStore(),
+            deferWrites: true);
         DataContext = _viewModel;
         _viewModel.ActiveRowChanged += OnActiveRowChanged;
         _viewModel.RowsStructureChanging += (_, _) => SaveCueScroll();
         _viewModel.RowsStructureChanged += (_, _) => RestoreCueScroll();
+        _viewModel.RowFollowed += (_, follow) => FollowRow(follow);
         if (this.FindControl<Slider>("TransportSlider") is { } slider)
         {
             slider.AddHandler(InputElement.PointerPressedEvent, OnTransportPointerPressed, RoutingStrategies.Tunnel);
@@ -334,6 +336,29 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void FollowRow(RowFollow follow)
+    {
+        if (this.FindControl<DataGrid>("CueGrid") is not { } grid)
+        {
+            return;
+        }
+
+        // Selection is already the row that stays. Focus returns to the grid.
+        // Scroll only when that row may have left the view. Do not assign SelectedItem again.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (follow.Scroll)
+            {
+                grid.ScrollIntoView(follow.Row, null);
+            }
+
+            if (follow.Focus)
+            {
+                grid.Focus();
+            }
+        }, DispatcherPriority.Background);
+    }
+
     private void OnActiveRowChanged(object? sender, CueRow? row)
     {
         if (row is not null && this.FindControl<DataGrid>("CueGrid") is { } grid)
@@ -588,12 +613,23 @@ public partial class MainWindow : Window
         return false;
     }
 
+    public void FlushReviewWrites() => _viewModel.FlushWrites();
+
     protected override void OnClosed(EventArgs e)
     {
         EndHold(commit: false);
         _splitSave.Stop();
         SaveSplit();
         _timer.Stop();
+        try
+        {
+            _viewModel.FlushWrites();
+        }
+        catch (Exception ex)
+        {
+            _viewModel.Status = "Review file was not written. " + ex.Message;
+        }
+
         _clock.Dispose();
         base.OnClosed(e);
     }

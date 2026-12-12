@@ -74,8 +74,7 @@
         <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <CheckBox Content="Overlap review" IsVisible="{Binding HasOverlaps}" IsChecked="{Binding OverlapsOpen}" VerticalAlignment="Center" Margin="12,0,0,0" />
-        <CheckBox Content="I checked every line" IsChecked="{Binding CheckedEveryLine}" ToolTip.Tip="Sets coverage_mode to full for this export. Leave it off for a partial pass. The app does not infer this." VerticalAlignment="Center" Margin="12,0,0,0" />
-        <Button Content="Export review" Command="{Binding ExportReviewCommand}" />
+        <Button Content="Save &amp; export review" Command="{Binding SaveAndExportReviewCommand}" />
       </StackPanel>
     <Border DockPanel.Dock="Bottom"
             IsVisible="{Binding OverlapsOpen}"
@@ -88,8 +87,7 @@
       <DockPanel>
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
           <TextBlock Text="Overlap review" FontWeight="SemiBold" VerticalAlignment="Center" />
-          <Button Content="Export overlaps" Command="{Binding ExportOverlapsCommand}" />
-          <TextBlock Text="Reviewed rows only. Unreviewed lines are left out." VerticalAlignment="Center" Foreground="#9E9E9E" />
+          <TextBlock Text="Reviewed rows are included when you save the review. Unreviewed lines are left out of that file." VerticalAlignment="Center" Foreground="#9E9E9E" />
         </StackPanel>
         <ScrollViewer>
           <ItemsControl ItemsSource="{Binding OverlapItems}">

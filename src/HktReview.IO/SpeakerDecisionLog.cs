@@ -10,8 +10,26 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
 
     public IReadOnlyList<SpeakerDecision> Read(string showDirectory)
     {
-        var path = Path.Combine(showDirectory, ShowPaths.SpeakerDecisions);
-        return ReadFile(path).Decisions;
+        var canonical = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SpeakerDecisions));
+        var history = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SpeakerHistory));
+        MigrateLegacy(canonical, history);
+        if (File.Exists(history) && new FileInfo(history).Length > 0)
+        {
+            return Collapse(ReadHistory(history), cueOrder: null);
+        }
+
+        return ReadFile(canonical).Decisions;
+    }
+
+    /// <summary>
+    /// Canonical <c>speaker_decisions.jsonl</c> lines: a header, then the latest decision per cue.
+    /// </summary>
+    public IReadOnlyList<string> CanonicalLines(IReadOnlyList<SpeakerDecision> latestInWriteOrder, ExportContext context)
+    {
+        var collapsed = Collapse(latestInWriteOrder.Select(Normalize).ToList(), context.CueOrder);
+        var lines = new List<string> { JsonSerializer.Serialize(context.Header(), ReviewJson.Options) };
+        lines.AddRange(collapsed.Select(item => JsonSerializer.Serialize(item, ReviewJson.Options)));
+        return lines;
     }
 
     public void Append(string showDirectory, SpeakerDecision decision, ExportContext? context = null)
@@ -338,6 +356,10 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
                     ?? throw new FormatException("empty object"));
                 decisions.Add(decision);
                 latest[decision.CueStart] = decisions.Count - 1;
+            }
+            catch (JsonException) when (JsonlLog.IsTornTail(text, lineNumber - 1, text.Split('\n').Length))
+            {
+                // A crash can leave a partial last line. The earlier lines stay valid.
             }
             catch (JsonException ex)
             {

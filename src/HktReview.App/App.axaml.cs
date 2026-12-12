@@ -12,7 +12,19 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow();
+            var window = new MainWindow();
+            desktop.MainWindow = window;
+            desktop.ShutdownRequested += (_, _) =>
+            {
+                try
+                {
+                    window.FlushReviewWrites();
+                }
+                catch (Exception)
+                {
+                    // OnClosed reports the same failure. Shutdown still proceeds.
+                }
+            };
         }
 
         base.OnFrameworkInitializationCompleted();
