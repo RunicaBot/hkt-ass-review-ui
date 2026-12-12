@@ -19,6 +19,8 @@ Confirm, fix, text, line notes, retimes, split, merge, insert, delete, and overl
 - the row is either half of a split
 - the row is an insert with a speaker name
 
+A speech insert also writes a speaker decision. Its `cue_id` is the insert id (`insert:` plus the original start). That id does not change when the line is retimed, and solo clean and the speaker note are stored on that decision. The insert op still carries the name for the subtitle file. A split half uses the split's speaker decision; the second half is matched by its part `cue_id`, not by the new start time.
+
 Selecting a line, or editing only its text or time, does not draw the check. An original ASS line with no speaker decision and no split or insert stays unchecked. The app does not write `review_views.jsonl`. An older copy of that file is ignored.
 
 A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the list, so its row has `reviewed` 0 and is not a speech line or a non-speech line.
@@ -76,7 +78,7 @@ Times are `H:MM:SS.cc` (hours without a leading zero, two-digit minutes, seconds
 | `final_speaker` | Name on the displayed line. Empty on a delete |
 | `reviewed` | `1` when the cue list shows the speaker check, `0` otherwise. That is a matching speaker decision, either half of a split, or an insert that has a speaker. A note, a delete, and an original line with no decision are `0` |
 | `speaker_changed` | `1` when both speaker cells are non-empty and differ. An insert is `0` |
-| `solo_clean` | `1` when the speaker decision, or the matching split part, has `solo_clean` |
+| `solo_clean` | `1` when the speaker decision for this cue id, or the matching split part, has `solo_clean`. An insert uses the decision written with the insert |
 | `group_flag` | `crowd`, `all`, `multiple`, or `unknown` when the final speaker is that group. Otherwise empty. A delete uses the original speaker |
 | `overlap_type` | `none`, or the overlap review verdict `real_overlap`, `speaker_change`, or `no_second_voice`. An empty verdict stays `none` |
 | `line_speaker` | Overlap review "line belongs to", or empty |

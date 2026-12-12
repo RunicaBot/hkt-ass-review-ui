@@ -488,7 +488,7 @@ public sealed class MainWindowViewModel : Observable
             Raise(nameof(LineNoteButton));
             SpeakerNoteText = value is null
                 ? ""
-                : SpeakerDecisions.ForCue(_decisions, value.Cue.Identity)?.Note ?? "";
+                : DecisionFor(value.Cue)?.Note ?? "";
             _restoring = true;
             GuestText = "";
             _restoring = false;
@@ -1107,8 +1107,8 @@ public sealed class MainWindowViewModel : Observable
             DisplayEnd = AssClock.FromSeconds(newEnd),
             WasRetimed = true,
         };
-        var decision = SpeakerDecisions.ForCue(_decisions, source.Identity);
-        var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
+        var decision = DecisionFor(source);
+        var solo = SpeakerDecisions.SoloFor(decision, source);
         _selected.Update(preview, _selected.Hint, _selected.Reviewed, solo, decision?.TextMismatch == true, decision?.Note);
         MoveDisplayedRow(_selected);
         Status = $"Preview {preview.DisplayStart}–{preview.DisplayEnd}. Release to write one retime.";
@@ -1283,9 +1283,23 @@ public sealed class MainWindowViewModel : Observable
         }
 
         var choice = ChosenSpeaker();
-        Commit(
-            ReviewEditor.Insert(_cues, _spent, TimelineSeconds(), EditorText, choice.Name ?? "", note, choice.Guest),
-            note ? "insert note" : "insert");
+        var result = ReviewEditor.Insert(
+            _cues,
+            _spent,
+            TimelineSeconds(),
+            EditorText,
+            choice.Name ?? "",
+            note,
+            choice.Guest);
+        if (note || !result.Ok || result.Op is null)
+        {
+            Commit(result, note ? "insert note" : "insert");
+            return;
+        }
+
+        CommitSpeaker(
+            new SpeakerEditResult(ReviewEditor.InsertedSpeaker(result.Op, _manifest, SoloClean), result.Op, null),
+            "insert");
     }
 
     private void ApplyText()
@@ -1390,7 +1404,7 @@ public sealed class MainWindowViewModel : Observable
 
     private SpeakerEditResult SplitKeepingNote(EffectiveCue cue, string? first, bool firstGuest, string? second, bool secondGuest)
     {
-        var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        var existing = DecisionFor(cue);
         var result = ReviewEditor.SplitSpeakers(
             cue,
             TimelineSeconds(),
@@ -1590,7 +1604,7 @@ public sealed class MainWindowViewModel : Observable
         }
 
         var comment = string.IsNullOrWhiteSpace(LineNoteText) ? "text mismatch" : LineNoteText.Trim();
-        var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        var existing = DecisionFor(cue);
         var next = !(existing?.TextMismatch ?? false);
         if (existing is not null)
         {
@@ -1747,7 +1761,7 @@ public sealed class MainWindowViewModel : Observable
             Raise(nameof(LineNoteButton));
         }
 
-        var mismatch = SpeakerDecisions.ForCue(_decisions, cue.Identity)?.TextMismatch == true;
+        var mismatch = DecisionFor(cue)?.TextMismatch == true;
         Status = mismatch
             ? "Removed the line note. Text mismatch stays on, and the speaker note was left as it was."
             : $"Removed the line note from {ShowPaths.SubtitlePatch}.";
@@ -1774,7 +1788,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        var existing = DecisionFor(cue);
         if (existing is null)
         {
             Status = "Save a speaker on this cue before a speaker note.";
@@ -1823,7 +1837,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        var existing = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        var existing = DecisionFor(cue);
         if (existing is null || string.IsNullOrWhiteSpace(existing.Note))
         {
             Status = "This cue has no speaker note.";
@@ -1910,8 +1924,8 @@ public sealed class MainWindowViewModel : Observable
         {
             var decision = result.Decision;
             if (string.IsNullOrWhiteSpace(decision.Note)
-                && identity is not null
-                && SpeakerDecisions.ForCue(_decisions, identity)?.Note is { Length: > 0 } kept)
+                && Selected?.Cue is { } current
+                && DecisionFor(current)?.Note is { Length: > 0 } kept)
             {
                 decision = decision with { Note = kept };
             }
@@ -2116,10 +2130,9 @@ public sealed class MainWindowViewModel : Observable
         foreach (var cue in cues)
         {
             var hint = HintJoin.ForCue(_hintMap, cue);
-            var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity)
-                ?? SpeakerDecisions.ForCue(_decisions, cue.DisplayStart);
+            var decision = DecisionFor(cue);
             var reviewed = checks.Shows(cue);
-            var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
+            var solo = SpeakerDecisions.SoloFor(decision, cue);
             var mismatch = decision?.TextMismatch == true;
             if (pool.TryGetValue(cue.Identity, out var queue) && queue.Count > 0)
             {
@@ -2289,9 +2302,12 @@ public sealed class MainWindowViewModel : Observable
         }
     }
 
+    private SpeakerDecision? DecisionFor(EffectiveCue cue) =>
+        SpeakerDecisions.ForLine(_decisions, cue);
+
     private void ApplySoloFromRow(CueRow? row)
     {
-        var decision = row is null ? null : SpeakerDecisions.ForCue(_decisions, row.Cue.Identity);
+        var decision = row is null ? null : DecisionFor(row.Cue);
         if (decision?.Action is ConfirmSpeaker or FixedSpeaker && !string.IsNullOrWhiteSpace(decision.Name))
         {
             RememberSpeaker(decision.Name, decision.Guest);
@@ -2299,10 +2315,10 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        if (decision?.Action is SplitSpeaker && decision.Parts is { Count: > 0 } parts)
+        if (decision is not null && SpeakerDecisions.PartFor(decision, row!.Cue) is { } part)
         {
-            RememberSpeaker(parts[0].Name, parts[0].Guest);
-            SetSoloSubject(parts[0].Name, parts[0].SoloClean);
+            RememberSpeaker(part.Name, part.Guest);
+            SetSoloSubject(part.Name, part.SoloClean);
             return;
         }
 
@@ -2360,7 +2376,7 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
-        var decision = SpeakerDecisions.ForCue(_decisions, Selected.Cue.Identity);
+        var decision = DecisionFor(Selected.Cue);
         if (decision is null)
         {
             Status = value
@@ -2505,10 +2521,9 @@ public sealed class MainWindowViewModel : Observable
         foreach (var cue in edit.Upserts)
         {
             var row = FindShown(cue);
-            var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity)
-                ?? SpeakerDecisions.ForCue(_decisions, cue.DisplayStart);
+            var decision = DecisionFor(cue);
             var reviewed = ReviewedFor(op, cue, row, decision);
-            var solo = decision is not null && (decision.SoloClean || (decision.Parts?.Any(part => part.SoloClean) ?? false));
+            var solo = SpeakerDecisions.SoloFor(decision, cue);
             var hint = row?.Hint ?? HintJoin.ForCue(_hintMap, cue);
             if (row is null)
             {
@@ -2934,7 +2949,7 @@ public sealed class MainWindowViewModel : Observable
         lines.Add(string.IsNullOrWhiteSpace(cue.Notes)
             ? "Line note → Subtitleist: none"
             : "Line note → Subtitleist: " + cue.Notes);
-        var speakerNote = SpeakerDecisions.ForCue(_decisions, cue.Identity)?.Note;
+        var speakerNote = DecisionFor(cue)?.Note;
         lines.Add(string.IsNullOrWhiteSpace(speakerNote)
             ? "Speaker note → Diarizer: none"
             : "Speaker note → Diarizer: " + speakerNote);
@@ -2968,7 +2983,7 @@ public sealed class MainWindowViewModel : Observable
             lines.Add("No hint for this cue.");
         }
 
-        var decision = SpeakerDecisions.ForCue(_decisions, cue.Identity);
+        var decision = DecisionFor(cue);
         lines.Add(decision is null
             ? "No speaker decision yet."
             : "Latest decision: " + Describe(decision));
@@ -2994,7 +3009,7 @@ public sealed class MainWindowViewModel : Observable
         SpeakerNotes.Clear();
         if (Selected is { Cue.Kind: CueKind.Speech } row)
         {
-            var note = SpeakerDecisions.ForCue(_decisions, row.Cue.Identity)?.Note;
+            var note = DecisionFor(row.Cue)?.Note;
             if (!string.IsNullOrWhiteSpace(note))
             {
                 SpeakerNotes.Add(new SavedNote(note, BeginEditSpeaker, DeleteSpeakerNote));

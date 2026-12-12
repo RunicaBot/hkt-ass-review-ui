@@ -389,15 +389,7 @@ public static class ReviewLineExport
             return 0;
         }
 
-        if (decision.Action is SplitSpeaker && decision.Parts is { Count: > 0 } parts)
-        {
-            var part = parts.FirstOrDefault(item =>
-                (!string.IsNullOrEmpty(item.CueId) && item.CueId == cue.CueId)
-                || AssClock.SameInstant(item.Start, cue.DisplayStart));
-            return part?.SoloClean == true ? 1 : 0;
-        }
-
-        return decision.SoloClean ? 1 : 0;
+        return SpeakerDecisions.SoloFor(decision, cue) ? 1 : 0;
     }
 
     private static SpeakerDecision? DecisionFor(
@@ -405,7 +397,7 @@ public static class ReviewLineExport
         EffectiveCue cue,
         Slot slot)
     {
-        var direct = SpeakerDecisions.ForCue(decisions, cue.Identity);
+        var direct = SpeakerDecisions.ForLine(decisions, cue);
         if (direct is not null)
         {
             return direct;

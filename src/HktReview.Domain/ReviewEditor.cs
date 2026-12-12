@@ -295,6 +295,37 @@ public static class ReviewEditor
         });
     }
 
+    /// <summary>
+    /// A speaker decision for a speech insert. <see cref="SpeakerDecision.CueId"/> is the
+    /// insert id (<c>insert:</c> plus the original start). That id does not change when the
+    /// line is retimed. <see cref="SpeakerDecision.CueStart"/> stays the original identity.
+    /// </summary>
+    public static SpeakerDecision InsertedSpeaker(PatchOp insert, ShowManifest? manifest, bool soloClean)
+    {
+        var label = SpeakerNames.Resolve(manifest, insert.Name);
+        if (insert.Guest == true)
+        {
+            label = label with { Guest = true };
+        }
+
+        return new SpeakerDecision
+        {
+            Action = new FixedSpeaker(),
+            CueStart = insert.Start,
+            CueId = insert.CueId,
+            CueEnd = insert.NewEnd,
+            Speaker = label.Speaker,
+            SpeakerDisplay = label.Display,
+            Guest = label.Guest,
+            OffCast = !label.Guest && !SpeakerCatalog.InCast(manifest, label.Speaker),
+            SoloClean = SpeakerCatalog.AllowsSeed(label.Speaker) && soloClean,
+            TextMismatch = false,
+            HintWas = null,
+            ConfidenceWas = null,
+            At = Stamp(),
+        };
+    }
+
     public static SpeakerEditResult Confirm(
         EffectiveCue cue,
         SpeakerHint? hint,
