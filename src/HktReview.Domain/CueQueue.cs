@@ -11,6 +11,7 @@ public enum CueQueueMode
     Medium,
     Unsure,
     SpotCheck,
+    Deleted,
 }
 
 public static class CueQueue

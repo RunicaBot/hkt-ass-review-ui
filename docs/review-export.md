@@ -23,7 +23,7 @@ A speech insert also writes a speaker decision. Its `cue_id` is the insert id (`
 
 Selecting a line, or editing only its text or time, does not draw the check. An original ASS line with no speaker decision and no split or insert stays unchecked. The app does not write `review_views.jsonl`. An older copy of that file is ignored.
 
-A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the list, so its row has `reviewed` 0 and is not a speech line or a non-speech line.
+A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the live list, so its row has `reviewed` 0 and is not a speech line or a non-speech line. The cue list's **Deleted lines** filter shows only those lines. Notes added there are stored with the other notes and copied onto that delete row.
 
 `coverage_mode` is `full` when every displayed speech line has a check, and `partial` otherwise. With no speech lines it is `full` and `coverage_pct` is 100.
 
@@ -84,6 +84,6 @@ Times are `H:MM:SS.cc` (hours without a leading zero, two-digit minutes, seconds
 | `line_speaker` | Overlap review "line belongs to", or empty |
 | `cut_off_speaker` | Overlap review "started but cut off", or empty |
 | `stacked_voices` | The overlap review's `stack_sub` (`yes` / `no`) when that review matched this row. There is no separate voice list, so this column is that flag. Empty when the row has no overlap review |
-| `note` | Line notes and the speaker note, joined with ` \| `. A guest line is prefixed with `guest: ` and the bare name. Tabs, CR, LF, and backslashes are escaped as `\t`, `\r`, `\n`, and `\\` |
+| `note` | Line notes and the speaker note, joined with ` \| `. A guest line is prefixed with `guest: ` and the bare name. A delete row uses the same join for the notes that belonged to that cue, including a deleted insert (`cue_id` `insert:…`). Tabs, CR, LF, and backslashes are escaped as `\t`, `\r`, `\n`, and `\\` |
 
 An overlap review matches a row when the cue start and end are the same instant, when a change time falls inside the displayed span (the later piece owns a time that sits on a split), or when the overlap starts at this row's start. A delete row matches on its original ASS span.

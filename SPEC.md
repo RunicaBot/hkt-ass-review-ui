@@ -188,7 +188,8 @@ Each object is a `PatchOp`. `at` is optional ISO-8601 UTC. File order is the app
 | `retime` | `start`, `cue_id`, `old_start`, `new_start`, `new_end`, plus preservation fields | Change displayed start and end |
 | `merge` | `start`, `cue_id`, `with_start`, `new_start`, `new_end`, `text`, `absorbed_text`, `absorbed_action`, plus preservation fields | Keep the survivor. `text` is the survivor text only. `absorbed_text` is not written into the cue. `absorbed_action` is `drop` |
 | `split` | `start`, `cue_id`, `parts` | Replace the cue with parts. Part 0 keeps identity `start`. Later parts are new cues identified by their own `start` |
-| `delete` | `start`, `cue_id` | Remove the cue. Include `old_start` when the cue was already retimed |
+| `delete` | `start`, `cue_id` | Remove the cue from the live list. It stays available for notes. Include `old_start` when the cue was already retimed |
+| `undelete` | `start`, `cue_id` | Restore that deleted cue. A later delete of a different cue stays deleted. `undo_delete` still cancels only the latest delete |
 | `set_text` | `start`, `cue_id`, `text`, plus preservation fields | Replace Text. Include `old_start` when already retimed |
 | `set_speaker` | `start`, `cue_id`, `name`, plus preservation fields | Replace Name. `name` is the bare name. `guest` and `off_cast` are separate booleans when the op sets them |
 | `insert` | `start`, `cue_id`, `new_end`, `layer`, `style`, `name`, `margin_l`, `margin_r`, `margin_v`, `effect`, `text` | Add a cue. `cue_id` is `insert:<start>`. No `old_start` |
@@ -223,7 +224,7 @@ Fold rules for the cue list:
 2. `retime` changes displayed start and end. Identity stays.
 3. `set_text` and `set_speaker` change Text and Name. A `name` that starts with `Guest:` is stored as the bare name with the guest flag set.
 4. `note` appends `comment` for the detail pane. It does not change Text, times, or Name. `delete_note` removes the note at `note_index` when the comment matches, otherwise the last note with that comment.
-5. `delete` removes the cue. A later op for that identity is an error on the status line.
+5. `delete` removes the cue from the live list and keeps it as a deleted line. A later `note` or `delete_note` still applies to it. `undelete` puts that cue back. Any other later op for that identity is an error on the status line until the cue is restored.
 6. `merge` sets the survivor to `text` (not `text` plus `absorbed_text`) and removes the cue named by `with_cue_id` or `with_start`. One merge line is the whole operation; the writer does not also append `delete`.
 7. `split` removes the parent row. Part 0 inherits identity `start` and the parent `cue_id`. Each later part is a new cue.
 8. `insert` appends a cue with identity `start`.
@@ -335,7 +336,7 @@ The first open of a file plays with audio muted until a video output exists and 
 | Patch or decision write fails | Status shows the error. The ASS is not opened for write |
 | `ass_sha256` does not match the opened ASS | That file is not applied and is not appended. The status line names the file and both hashes |
 | Op names a missing `cue_id`, or a `start` shared by two cues and no `cue_id` | Status error. The op is not applied to a different cue |
-| `delete` then a later op on that identity | Status error. No second line is appended |
+| `delete` then a later op on that identity, other than `note`, `delete_note`, or `undelete` | Status error. No second line is appended |
 
 ## HKT Loremaster
 

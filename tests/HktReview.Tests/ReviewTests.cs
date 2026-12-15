@@ -2568,6 +2568,136 @@ public class ReviewTests
     }
 
     [Fact]
+    public void DeleteRowsKeepTheNotesOfOriginalLinesAndInserts()
+    {
+        var source = new AssDialogueReader().Read(Path.Combine(RepoRoot(), "samples", "one-show", "sample.en.ass"));
+        var live = CueFold.Apply(source, []).Cues;
+        var original = live[0];
+        var firstNote = ReviewEditor.AddNote(original, "cut this");
+        var afterNote = CueFold.Apply(source, [firstNote.Op!]);
+        var deleted = ReviewEditor.Delete(afterNote.Cues.Single(cue => cue.Identity == original.Identity));
+        var afterDelete = CueFold.Apply(source, [firstNote.Op!, deleted.Op!]);
+        var deletedOriginal = afterDelete.DeletedCues.Single(cue => cue.Identity == original.Identity);
+        var secondNote = ReviewEditor.AddNote(deletedOriginal, "and this");
+        var inserted = ReviewEditor.Insert(afterDelete.Cues, afterDelete.SpentIdentities, 6.5, "Cheer.", "Kokoha Eguchi", note: false);
+        var withInsert = CueFold.Apply(source, [firstNote.Op!, deleted.Op!, secondNote.Op!, inserted.Op!]);
+        var insertCue = withInsert.Cues.Single(cue => cue.Text == "Cheer.");
+        var insertNote = ReviewEditor.AddNote(insertCue, "extra take");
+        var notedInsert = CueFold.Apply(source, [firstNote.Op!, deleted.Op!, secondNote.Op!, inserted.Op!, insertNote.Op!]);
+        var insertDelete = ReviewEditor.Delete(notedInsert.Cues.Single(cue => cue.Text == "Cheer."));
+        PatchOp[] ops = [firstNote.Op!, deleted.Op!, secondNote.Op!, inserted.Op!, insertNote.Op!, insertDelete.Op!];
+        var shown = CueFold.Apply(source, ops);
+        Assert.Equal(2, shown.DeletedCues.Count);
+        Assert.Equal(["cut this", "and this"], shown.DeletedCues.Single(cue => cue.CueId == original.CueId).LineNotes);
+        Assert.Equal(["extra take"], shown.DeletedCues.Single(cue => cue.CueId.StartsWith("insert:", StringComparison.Ordinal)).LineNotes);
+
+        var decisions = new Dictionary<string, SpeakerDecision>(StringComparer.Ordinal)
+        {
+            [original.Identity] = new SpeakerDecision
+            {
+                Action = new FixedSpeaker(),
+                CueStart = original.Identity,
+                CueId = original.CueId,
+                Speaker = "Kokoha Eguchi",
+                Note = "wrong person",
+            },
+            [insertCue.Identity] = new SpeakerDecision
+            {
+                Action = new FixedSpeaker(),
+                CueStart = insertCue.Identity,
+                CueId = insertCue.CueId,
+                Speaker = "Kokoha Eguchi",
+                Note = "not a line",
+            },
+        };
+        var exported = ExportLines(source, ops, shown.Cues, decisions);
+        var rows = DataRows(exported.LinesTsv);
+        var originalRow = Assert.Single(rows, row => row[2] == "delete" && row[1] == original.CueId);
+        Assert.Equal("0", originalRow[7]);
+        Assert.Equal("0", originalRow[9]);
+        Assert.Contains("cut this", originalRow[15]);
+        Assert.Contains("and this", originalRow[15]);
+        Assert.Contains("wrong person", originalRow[15]);
+        var insertRow = Assert.Single(rows, row => row[2] == "delete" && row[1] == "");
+        Assert.Contains("extra take", insertRow[15]);
+        Assert.Contains("not a line", insertRow[15]);
+        Assert.Equal(2, exported.Summary.Counts.Deletes);
+        Assert.Equal(rows.Count(row => row[7] == "1"), exported.Summary.SpeechLinesReviewed);
+
+        var restored = ReviewEditor.Undelete(deletedOriginal);
+        var collapsed = PatchCollapse.WithoutUndone([deleted.Op!, insertDelete.Op!, restored.Op!]);
+        Assert.Contains(collapsed, op => op.Op == PatchOpKind.Delete && op.CueId == insertCue.CueId);
+        Assert.DoesNotContain(collapsed, op => op.Op == PatchOpKind.Delete && op.CueId == original.CueId);
+        Assert.DoesNotContain(collapsed, op => op.Op == PatchOpKind.Undelete);
+        var undoLatest = ReviewEditor.Undo(insertDelete.Op!, PatchOpKind.UndoDelete);
+        var popped = PatchCollapse.WithoutUndone([deleted.Op!, insertDelete.Op!, undoLatest.Op!]);
+        Assert.Contains(popped, op => op.Op == PatchOpKind.Delete && op.CueId == original.CueId);
+        Assert.DoesNotContain(popped, op => op.CueId == insertCue.CueId);
+    }
+
+    [Fact]
+    public void DeletedViewEditsNotesAndUndeleteRestoresTheLine()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, clock) = OpenView(deferWrites: true, writes: queue);
+            var directory = view.ShowDirectory!;
+            view.Selected = view.Rows[0];
+            Assert.Equal("Delete", view.DeleteButtonText);
+            view.LineNoteText = "cut this";
+            view.AddLineNoteCommand.Execute(null);
+            var identity = view.Selected!.Cue.Identity;
+            view.DeleteCommand.Execute(null);
+            Assert.DoesNotContain(view.Rows, row => row.Cue.Identity == identity);
+            Assert.Equal("Delete", view.DeleteButtonText);
+
+            view.SetQueue(CueQueueMode.Deleted);
+            var deleted = Assert.Single(view.VisibleRows);
+            Assert.Equal(identity, deleted.Cue.Identity);
+            Assert.Equal("Undelete", view.DeleteButtonText);
+            Assert.Equal(CueQueueMode.Deleted, view.QueueMode);
+            Assert.Contains(clock.Seeks, seconds => Math.Abs(seconds - deleted.Cue.DisplayStartSeconds) < 0.001);
+            view.LineNoteText = "checked the take";
+            view.AddLineNoteCommand.Execute(null);
+            view.SpeakerNoteText = "not this speaker";
+            view.SaveSpeakerNoteCommand.Execute(null);
+            Assert.DoesNotContain("before a speaker note", view.Status);
+            Assert.Contains("cut this", view.Detail);
+            Assert.Contains("checked the take", view.Detail);
+            Assert.Contains("not this speaker", view.Detail);
+
+            view.SaveAndExportReview();
+            var row = Assert.Single(DataRows(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewLines))), line => line[2] == "delete");
+            Assert.Contains("cut this", row[15]);
+            Assert.Contains("checked the take", row[15]);
+            Assert.Contains("not this speaker", row[15]);
+            Assert.Equal("0", row[7]);
+
+            view.DeleteCommand.Execute(null);
+            Assert.Equal(CueQueueMode.All, view.QueueMode);
+            Assert.Equal("Delete", view.DeleteButtonText);
+            var restored = Assert.Single(view.Rows, item => item.Cue.Identity == identity);
+            Assert.Same(restored, view.Selected);
+            Assert.Contains("cut this", view.Detail);
+            Assert.Contains("checked the take", view.Detail);
+            Assert.Contains("not this speaker", view.Detail);
+            Assert.DoesNotContain(view.VisibleRows, item => item.Cue.Deleted);
+
+            var reloaded = OpenView(directory: directory).View;
+            var back = reloaded.Rows.Single(item => item.Cue.Identity == identity);
+            reloaded.Selected = back;
+            Assert.Contains("checked the take", reloaded.Detail);
+            Assert.Contains("not this speaker", reloaded.Detail);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
     public void ReviewLineCarriesOverlapGuestAndEscapedNotes()
     {
         var source = new[] { Sample("0:00:01.00", "0:00:03.20", "Kokoha Eguchi", "Hello") };

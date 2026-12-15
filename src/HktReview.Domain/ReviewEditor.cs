@@ -168,6 +168,87 @@ public static class ReviewEditor
             At = Stamp(),
         }));
 
+    /// <summary>Restores this deleted cue. The op names the cue, so an older delete can come back while a later one stays.</summary>
+    public static EditResult Undelete(EffectiveCue cue) =>
+        Done(Id(cue, new PatchOp
+        {
+            Op = PatchOpKind.Undelete,
+            Start = cue.Identity,
+            At = Stamp(),
+        }));
+
+    /// <summary>
+    /// A speaker note for a deleted line that has no decision yet. No subtitle patch is written.
+    /// A concrete name is a fix. A placeholder name is unsure, so the note still has a home.
+    /// </summary>
+    public static SpeakerEditResult SpeakerNoteForDeleted(
+        EffectiveCue cue,
+        string note,
+        ShowManifest? manifest = null,
+        SpeakerHint? hint = null)
+    {
+        if (cue.Kind == CueKind.Note)
+        {
+            return SpeakerEditResult.Fail("Notes do not take a speaker note.");
+        }
+
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            return SpeakerEditResult.Fail("Enter the speaker note.");
+        }
+
+        var trimmed = note.Trim();
+        var name = cue.Name.Trim();
+        var placeholder = name.Length == 0 || name is "Member" or "Note" or "Unknown";
+        if (placeholder)
+        {
+            return new SpeakerEditResult(
+                new SpeakerDecision
+                {
+                    Action = new UnsureSpeaker(),
+                    CueStart = cue.Identity,
+                    CueId = Blank(cue.CueId),
+                    CueEnd = EndOf(cue),
+                    Note = trimmed,
+                    SoloClean = false,
+                    TextMismatch = false,
+                    HintWas = hint?.HintName,
+                    ConfidenceWas = hint?.Confidence,
+                    At = Stamp(),
+                },
+                null,
+                null);
+        }
+
+        var label = SpeakerNames.Resolve(manifest, name);
+        if (cue.Guest)
+        {
+            label = label with { Guest = true };
+        }
+
+        var offCast = !label.Guest && !SpeakerCatalog.InCast(manifest, label.Speaker);
+        return new SpeakerEditResult(
+            new SpeakerDecision
+            {
+                Action = new FixedSpeaker(),
+                CueStart = cue.Identity,
+                CueId = Blank(cue.CueId),
+                CueEnd = EndOf(cue),
+                Speaker = label.Speaker,
+                SpeakerDisplay = label.Display,
+                Guest = label.Guest,
+                OffCast = offCast,
+                SoloClean = false,
+                TextMismatch = false,
+                Note = trimmed,
+                HintWas = hint?.HintName,
+                ConfidenceWas = hint?.Confidence,
+                At = Stamp(),
+            },
+            null,
+            null);
+    }
+
     public static EditResult Merge(EffectiveCue cue, EffectiveCue? next)
     {
         if (next is null)

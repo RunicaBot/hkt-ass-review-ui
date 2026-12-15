@@ -59,7 +59,7 @@ public static class CueFold
                         {
                             cue.Notes.Add(op.Comment);
                         }
-                    });
+                    }, includeDeleted: true);
                     break;
                 case PatchOpKind.DeleteNote:
                     Mutate(working, spent, op, warnings, cue =>
@@ -84,7 +84,7 @@ public static class CueFold
                         }
 
                         cue.Notes.RemoveAt(index);
-                    });
+                    }, includeDeleted: true);
                     break;
                 case PatchOpKind.Delete:
                     Delete(working, spent, op, warnings);
@@ -108,8 +108,15 @@ public static class CueFold
             .ThenBy(cue => cue.Order)
             .ThenBy(cue => cue.SubOrder)
             .ToList();
+        var deleted = working
+            .Where(cue => cue.Deleted)
+            .Select(cue => cue.ToEffective())
+            .OrderBy(cue => AssClock.TryParse(cue.DisplayStart, out var cs) ? cs : int.MaxValue)
+            .ThenBy(cue => cue.Order)
+            .ThenBy(cue => cue.SubOrder)
+            .ToList();
 
-        return new FoldResult(displayed, warnings, spent, nextOrder);
+        return new FoldResult(displayed, warnings, spent, nextOrder, deleted);
     }
 
     private static void Retime(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
@@ -140,9 +147,10 @@ public static class CueFold
         HashSet<string> spent,
         PatchOp op,
         List<string> warnings,
-        Action<MutableCue> change)
+        Action<MutableCue> change,
+        bool includeDeleted = false)
     {
-        var cue = Find(cues, spent, op, warnings);
+        var cue = Find(cues, spent, op, warnings, includeDeleted);
         if (cue is null)
         {
             return;
@@ -165,6 +173,7 @@ public static class CueFold
         }
 
         cue.Removed = true;
+        cue.Deleted = true;
         Remember(spent, cue.Identity);
     }
 
@@ -300,7 +309,12 @@ public static class CueFold
         });
     }
 
-    private static MutableCue? Find(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
+    private static MutableCue? Find(
+        List<MutableCue> cues,
+        HashSet<string> spent,
+        PatchOp op,
+        List<string> warnings,
+        bool includeDeleted = false)
     {
         if (!string.IsNullOrEmpty(op.CueId))
         {
@@ -310,8 +324,27 @@ public static class CueFold
                 return byId;
             }
 
+            if (includeDeleted)
+            {
+                var deleted = cues.FirstOrDefault(cue => cue.Deleted && cue.CueId == op.CueId);
+                if (deleted is not null)
+                {
+                    return deleted;
+                }
+            }
+
             warnings.Add($"No cue with cue_id {op.CueId} (start {op.Start}).");
             return null;
+        }
+
+        if (includeDeleted)
+        {
+            var deleted = cues.FirstOrDefault(cue =>
+                cue.Deleted && (cue.Identity == op.Start || AssClock.SameInstant(cue.Identity, op.Start)));
+            if (deleted is not null)
+            {
+                return deleted;
+            }
         }
 
         return Find(cues, spent, op.Start, warnings);
@@ -457,6 +490,8 @@ public static class CueFold
 
         public bool Removed { get; set; }
 
+        public bool Deleted { get; set; }
+
         public static MutableCue From(AssCue cue, int order) => new()
         {
             Identity = cue.Start,
@@ -498,6 +533,7 @@ public static class CueFold
             Guest,
             string.Join("\n", Notes),
             Notes.ToArray(),
-            SourceEnd);
+            SourceEnd,
+            Deleted);
     }
 }

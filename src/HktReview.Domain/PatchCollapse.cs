@@ -42,6 +42,14 @@ public static class PatchCollapse
                     }
 
                     break;
+                case PatchOpKind.Undelete:
+                    dropped.Add(index);
+                    if (TakeMatching(ops, delete, ops[index]) is int matched)
+                    {
+                        dropped.Add(matched);
+                    }
+
+                    break;
             }
         }
 
@@ -60,6 +68,45 @@ public static class PatchCollapse
         }
 
         return kept;
+    }
+
+    /// <summary>
+    /// Pops the newest delete that names the same cue as <paramref name="undo"/>.
+    /// Newer deletes of other cues stay on the stack.
+    /// </summary>
+    public static int? TakeMatching(IReadOnlyList<PatchOp> ops, Stack<int> stack, PatchOp undo)
+    {
+        var held = new Stack<int>();
+        int? found = null;
+        while (stack.Count > 0)
+        {
+            var index = stack.Pop();
+            if (SameCue(ops[index], undo))
+            {
+                found = index;
+                break;
+            }
+
+            held.Push(index);
+        }
+
+        while (held.Count > 0)
+        {
+            stack.Push(held.Pop());
+        }
+
+        return found;
+    }
+
+    public static bool SameCue(PatchOp delete, PatchOp undo)
+    {
+        if (!string.IsNullOrEmpty(undo.CueId) && !string.IsNullOrEmpty(delete.CueId))
+        {
+            return string.Equals(undo.CueId, delete.CueId, StringComparison.Ordinal);
+        }
+
+        return string.Equals(delete.Start, undo.Start, StringComparison.Ordinal)
+            || AssClock.SameInstant(delete.Start, undo.Start);
     }
 
     public static IReadOnlyList<PatchOp> Latest(IReadOnlyList<PatchOp> ops)

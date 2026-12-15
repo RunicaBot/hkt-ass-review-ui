@@ -121,6 +121,10 @@ public enum PatchOpKind
 
     [JsonStringEnumMemberName("undo_delete")]
     UndoDelete,
+
+    /// <summary>Restores one deleted cue, matched by cue id or start. Unlike <see cref="UndoDelete"/>, it does not pop the latest delete.</summary>
+    [JsonStringEnumMemberName("undelete")]
+    Undelete,
 }
 
 /// <summary>

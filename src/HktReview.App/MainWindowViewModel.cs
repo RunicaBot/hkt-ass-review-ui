@@ -32,6 +32,8 @@ public sealed class MainWindowViewModel : Observable
     private IReadOnlyDictionary<string, SpeakerHint> _hintMap = new Dictionary<string, SpeakerHint>();
     private IReadOnlyDictionary<string, SpeakerDecision> _decisions = new Dictionary<string, SpeakerDecision>();
     private List<EffectiveCue> _cues = [];
+    private readonly List<EffectiveCue> _deleted = [];
+    private readonly List<CueRow> _deletedRows = [];
     private CancellationTokenSource? _canonicalDelay;
     private bool _speakerDirty;
     private bool _patchDirty;
@@ -168,6 +170,7 @@ public sealed class MainWindowViewModel : Observable
         ShowMediumCommand = new RelayCommand(() => SetQueue(CueQueueMode.Medium));
         ShowUnsureCommand = new RelayCommand(() => SetQueue(CueQueueMode.Unsure));
         ShowSpotCheckCommand = new RelayCommand(() => SetQueue(CueQueueMode.SpotCheck));
+        ShowDeletedCommand = new RelayCommand(() => SetQueue(CueQueueMode.Deleted));
         SaveAndExportReviewCommand = new RelayCommand(SaveAndExportReview);
     }
 
@@ -270,6 +273,10 @@ public sealed class MainWindowViewModel : Observable
 
     public RelayCommand ShowSpotCheckCommand { get; }
 
+    public RelayCommand ShowDeletedCommand { get; }
+
+    public string DeleteButtonText => Selected?.Cue.Deleted == true ? "Undelete" : "Delete";
+
     public CueQueueMode QueueMode => _queueMode;
 
     public string QueueLabel => _queueMode switch
@@ -278,6 +285,7 @@ public sealed class MainWindowViewModel : Observable
         CueQueueMode.Medium => $"Medium: {VisibleRows.Count}",
         CueQueueMode.Unsure => $"Unsure hints: {VisibleRows.Count}",
         CueQueueMode.SpotCheck => $"Spot-check: {VisibleRows.Count} high",
+        CueQueueMode.Deleted => $"Deleted: {VisibleRows.Count}",
         _ => $"{Rows.Count} cues",
     };
 
@@ -1214,6 +1222,12 @@ public sealed class MainWindowViewModel : Observable
             return;
         }
 
+        if (cue.Deleted)
+        {
+            Commit(ReviewEditor.Undelete(cue), "undelete");
+            return;
+        }
+
         Commit(ReviewEditor.Delete(cue), "delete");
     }
 
@@ -1431,6 +1445,11 @@ public sealed class MainWindowViewModel : Observable
         if (!result.Ok || result.Op is null)
         {
             Status = result.Error ?? "Edit was not written.";
+            return false;
+        }
+
+        if (RefuseStructuralEdit(result.Op))
+        {
             return false;
         }
 
@@ -1791,6 +1810,20 @@ public sealed class MainWindowViewModel : Observable
         var existing = DecisionFor(cue);
         if (existing is null)
         {
+            if (cue.Deleted)
+            {
+                if (string.IsNullOrWhiteSpace(SpeakerNoteText))
+                {
+                    Status = "Enter the speaker note.";
+                    return;
+                }
+
+                CommitSpeaker(
+                    ReviewEditor.SpeakerNoteForDeleted(cue, SpeakerNoteText, _manifest, Selected?.Hint),
+                    "speaker note");
+                return;
+            }
+
             Status = "Save a speaker on this cue before a speaker note.";
             return;
         }
@@ -1898,6 +1931,11 @@ public sealed class MainWindowViewModel : Observable
         if (!result.Ok || result.Decision is null)
         {
             Status = result.Error ?? "Decision was not written.";
+            return false;
+        }
+
+        if (RefuseStructuralEdit(result.Patch))
+        {
             return false;
         }
 
@@ -2086,10 +2124,18 @@ public sealed class MainWindowViewModel : Observable
 
     private IReadOnlyList<string> Rebuild(string? reselect, PatchOp? op = null)
     {
+        if (op?.Op == PatchOpKind.Undelete && _queueMode == CueQueueMode.Deleted)
+        {
+            _queueMode = CueQueueMode.All;
+            Raise(nameof(QueueMode));
+        }
+
         var fold = CueFold.Apply(_assCues, LiveOps());
         lock (_modelGate)
         {
             _cues = fold.Cues.ToList();
+            _deleted.Clear();
+            _deleted.AddRange(fold.DeletedCues);
         }
 
         _spent.Clear();
@@ -2107,8 +2153,124 @@ public sealed class MainWindowViewModel : Observable
         }
 
         RefreshSpeakers();
+        _deletedRows.Clear();
+        foreach (var cue in _deleted)
+        {
+            _deletedRows.Add(RowFor(cue));
+        }
+
         ApplyRows(fold.Cues, reselect, op);
+        if (_queueMode == CueQueueMode.Deleted && reselect is not null)
+        {
+            var again = _deletedRows.FirstOrDefault(row => row.Cue.Identity == reselect);
+            if (again is not null && !ReferenceEquals(Selected, again))
+            {
+                Selected = again;
+            }
+        }
+
         return fold.Warnings;
+    }
+
+    private CueRow RowFor(EffectiveCue cue)
+    {
+        var decision = DecisionFor(cue);
+        var checks = SpeakerCheck.Build(LiveOps(), _decisions);
+        return new CueRow(
+            cue,
+            HintJoin.ForCue(_hintMap, cue),
+            checks.Shows(cue),
+            SpeakerDecisions.SoloFor(decision, cue),
+            decision?.TextMismatch == true,
+            decision?.Note);
+    }
+
+    private void Archive(EffectiveCue cue)
+    {
+        var row = RowFor(cue);
+        var target = 0;
+        while (target < _deletedRows.Count && CompareRow(_deletedRows[target], row) <= 0)
+        {
+            target++;
+        }
+
+        _deleted.Insert(target, cue);
+        _deletedRows.Insert(target, row);
+    }
+
+    private void RefreshDeletedRow(EffectiveCue cue)
+    {
+        for (var i = 0; i < _deletedRows.Count; i++)
+        {
+            var row = _deletedRows[i];
+            if (row.Cue.Identity != cue.Identity || row.Cue.SubOrder != cue.SubOrder)
+            {
+                continue;
+            }
+
+            var decision = DecisionFor(cue);
+            var checks = SpeakerCheck.Build(LiveOps(), _decisions);
+            row.Update(
+                cue,
+                row.Hint,
+                checks.Shows(cue),
+                SpeakerDecisions.SoloFor(decision, cue),
+                decision?.TextMismatch == true,
+                decision?.Note);
+            return;
+        }
+    }
+
+    private IReadOnlyList<string> RestoreDeleted(PatchOp op)
+    {
+        var warnings = new List<string>();
+        EffectiveCue restored;
+        lock (_modelGate)
+        {
+            if (!CueEdit.TryRestore(_cues, _deleted, _spent, op, out restored, warnings))
+            {
+                return warnings;
+            }
+        }
+
+        CueRow? row = null;
+        for (var i = 0; i < _deletedRows.Count; i++)
+        {
+            if (_deletedRows[i].Cue.Identity == restored.Identity && _deletedRows[i].Cue.CueId == restored.CueId)
+            {
+                row = _deletedRows[i];
+                _deletedRows.RemoveAt(i);
+                break;
+            }
+        }
+
+        row ??= RowFor(restored);
+        var decision = DecisionFor(restored);
+        var checks = SpeakerCheck.Build(LiveOps(), _decisions);
+        row.Update(
+            restored,
+            row.Hint ?? HintJoin.ForCue(_hintMap, restored),
+            checks.Shows(restored),
+            SpeakerDecisions.SoloFor(decision, restored),
+            decision?.TextMismatch == true,
+            decision?.Note);
+        var at = CueEdit.IndexOf(_cues, restored);
+        if (at < 0 || at > Rows.Count)
+        {
+            at = Rows.Count;
+        }
+
+        Rows.Insert(at, row);
+        if (_queueMode == CueQueueMode.Deleted)
+        {
+            _queueMode = CueQueueMode.All;
+            Raise(nameof(QueueMode));
+        }
+
+        SyncVisible();
+        Follow(row, focus: true, scroll: true);
+        RefreshDetail();
+        return warnings;
     }
 
     private void ApplyRows(IReadOnlyList<EffectiveCue> cues, string? reselect, PatchOp? op = null)
@@ -2261,6 +2423,14 @@ public sealed class MainWindowViewModel : Observable
 
     private void SyncVisible()
     {
+        if (_queueMode == CueQueueMode.Deleted)
+        {
+            Align(VisibleRows, [.. _deletedRows]);
+            Raise(nameof(QueueLabel));
+            Raise(nameof(DeleteButtonText));
+            return;
+        }
+
         var indexes = CueQueue.VisibleIndexes(
             _cues,
             cue => HintJoin.ForCue(_hintMap, cue),
@@ -2304,6 +2474,32 @@ public sealed class MainWindowViewModel : Observable
 
     private SpeakerDecision? DecisionFor(EffectiveCue cue) =>
         SpeakerDecisions.ForLine(_decisions, cue);
+
+    /// <summary>
+    /// A deleted line keeps its notes. Other edits wait until it is restored.
+    /// </summary>
+    private bool RefuseStructuralEdit(PatchOp? patch)
+    {
+        if (Selected?.Cue.Deleted != true || patch is null)
+        {
+            return false;
+        }
+
+        if (patch.Op is PatchOpKind.Note or PatchOpKind.DeleteNote or PatchOpKind.Undelete)
+        {
+            return false;
+        }
+
+        var sameCue = (!string.IsNullOrEmpty(patch.CueId) && patch.CueId == Selected.Cue.CueId)
+            || patch.Start == Selected.Cue.Identity;
+        if (!sameCue)
+        {
+            return false;
+        }
+
+        Status = "Restore the line before changing it. Notes can be edited while it is deleted.";
+        return true;
+    }
 
     private void ApplySoloFromRow(CueRow? row)
     {
@@ -2482,6 +2678,29 @@ public sealed class MainWindowViewModel : Observable
 
     private IReadOnlyList<string> ApplyShown(PatchOp op, string? reselect)
     {
+        if (op.Op is PatchOpKind.Note or PatchOpKind.DeleteNote)
+        {
+            var noteWarnings = new List<string>();
+            EffectiveCue updated;
+            var applied = false;
+            lock (_modelGate)
+            {
+                applied = CueEdit.TryApplyToDeleted(_deleted, op, out updated, noteWarnings);
+            }
+
+            if (applied)
+            {
+                RefreshDeletedRow(updated);
+                RefreshDetail();
+                return noteWarnings;
+            }
+        }
+
+        if (op.Op == PatchOpKind.Undelete)
+        {
+            return RestoreDeleted(op);
+        }
+
         CueEditResult edit;
         lock (_modelGate)
         {
@@ -2514,6 +2733,19 @@ public sealed class MainWindowViewModel : Observable
                 {
                     Rows.RemoveAt(i);
                 }
+            }
+        }
+
+        if (edit.ArchivedCues.Count > 0)
+        {
+            foreach (var cue in edit.ArchivedCues)
+            {
+                Archive(cue);
+            }
+
+            if (_queueMode == CueQueueMode.Deleted)
+            {
+                SyncVisible();
             }
         }
 
@@ -2609,21 +2841,21 @@ public sealed class MainWindowViewModel : Observable
             PatchOpKind.Split => Shown(op.Start, 0) ?? keep,
             PatchOpKind.Merge => Shown(op.Start, 0) ?? keep,
             PatchOpKind.Insert => Shown(op.Start, 0),
-            PatchOpKind.UndoDelete => Shown(op.Start, 0),
+            PatchOpKind.UndoDelete or PatchOpKind.Undelete => Shown(op.Start, 0),
             PatchOpKind.UndoMerge => (string.IsNullOrEmpty(op.WithStart) ? null : Shown(op.WithStart, 0)) ?? Shown(op.Start, 0),
             PatchOpKind.Retime => keep is not null && Rows.Contains(keep) ? keep : Shown(op.Start, 0),
             _ => null,
         };
             if (row is not null)
             {
-                var scroll = op.Op is PatchOpKind.Insert or PatchOpKind.UndoDelete or PatchOpKind.UndoMerge or PatchOpKind.Retime;
+                var scroll = op.Op is PatchOpKind.Insert or PatchOpKind.UndoDelete or PatchOpKind.Undelete or PatchOpKind.UndoMerge or PatchOpKind.Retime;
                 Follow(row, focus: true, scroll);
             }
         }
 
     private static bool TracksCaret(PatchOpKind op) => op is
         PatchOpKind.Delete or PatchOpKind.Split or PatchOpKind.Merge or PatchOpKind.Insert
-        or PatchOpKind.Retime or PatchOpKind.UndoDelete or PatchOpKind.UndoMerge;
+        or PatchOpKind.Retime or PatchOpKind.UndoDelete or PatchOpKind.Undelete or PatchOpKind.UndoMerge;
 
     private CueRow? Shown(string? identity, int subOrder)
     {
@@ -3274,12 +3506,26 @@ public sealed class MainWindowViewModel : Observable
         }
 
         CueRow? row = null;
+        var deletedRow = false;
         for (var i = 0; i < Rows.Count; i++)
         {
             if (Rows[i].Cue.Identity == identity)
             {
                 row = Rows[i];
                 break;
+            }
+        }
+
+        if (row is null)
+        {
+            for (var i = 0; i < _deletedRows.Count; i++)
+            {
+                if (_deletedRows[i].Cue.Identity == identity)
+                {
+                    row = _deletedRows[i];
+                    deletedRow = true;
+                    break;
+                }
             }
         }
 
@@ -3302,11 +3548,12 @@ public sealed class MainWindowViewModel : Observable
             cue = cue with { Name = name, Guest = guest };
             lock (_modelGate)
             {
-                for (var i = 0; i < _cues.Count; i++)
+                var list = deletedRow ? _deleted : _cues;
+                for (var i = 0; i < list.Count; i++)
                 {
-                    if (_cues[i].Identity == identity)
+                    if (list[i].Identity == identity)
                     {
-                        _cues[i] = cue;
+                        list[i] = cue;
                         break;
                     }
                 }
@@ -3367,6 +3614,8 @@ public sealed class MainWindowViewModel : Observable
         _ops = [];
         _collapsed = null;
         _cues = [];
+        _deleted.Clear();
+        _deletedRows.Clear();
         _spent.Clear();
         _nextOrder = 0;
         FillDecisions([]);
@@ -3499,6 +3748,7 @@ public sealed class MainWindowViewModel : Observable
         SplitCommand.RaiseCanExecuteChanged();
         MergeCommand.RaiseCanExecuteChanged();
         DeleteCommand.RaiseCanExecuteChanged();
+        Raise(nameof(DeleteButtonText));
         InsertCommand.RaiseCanExecuteChanged();
         InsertNoteCommand.RaiseCanExecuteChanged();
         SetTextCommand.RaiseCanExecuteChanged();

@@ -49,6 +49,13 @@ public sealed class CollapsedLog
                 }
 
                 break;
+            case PatchOpKind.Undelete:
+                if (PatchCollapse.TakeMatching(_ops, _deletes, op) is int matched)
+                {
+                    _undone.Add(matched);
+                }
+
+                break;
         }
     }
 

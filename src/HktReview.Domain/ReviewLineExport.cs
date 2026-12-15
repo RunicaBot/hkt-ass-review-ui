@@ -179,6 +179,7 @@ public static class ReviewLineExport
     {
         var walk = Walk(input.Source, input.Ops);
         var checks = SpeakerCheck.Build(input.Ops, input.Decisions);
+        var deleted = CueFold.Apply(input.Source, input.Ops).DeletedCues;
         var rows = new List<ReviewLine>(input.Cues.Count + 4);
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
         var speechTotal = 0;
@@ -213,7 +214,12 @@ public static class ReviewLineExport
         foreach (var slot in walk.Slots.Where(slot => slot.Removed && slot.Op == "delete" && !liveIds.Contains(slot.CueId))
                      .OrderBy(slot => slot.SourceIndex))
         {
-            rows.Add(Line(input, checks, cue: null, slot, ""));
+            var gone = MatchDeleted(deleted, slot);
+            var row = Line(input, checks, cue: null, slot, "");
+            var decision = gone is null
+                ? SpeakerDecisions.ForCue(input.Decisions, slot.Identity)
+                : DecisionFor(input.Decisions, gone, slot);
+            rows.Add(row with { Note = Note(gone, decision) });
         }
 
         var members = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -390,6 +396,27 @@ public static class ReviewLineExport
         }
 
         return SpeakerDecisions.SoloFor(decision, cue) ? 1 : 0;
+    }
+
+    private static EffectiveCue? MatchDeleted(IReadOnlyList<EffectiveCue> deleted, Slot slot)
+    {
+        if (slot.CueId.Length > 0)
+        {
+            var byId = deleted.LastOrDefault(cue => cue.CueId == slot.CueId);
+            if (byId is not null)
+            {
+                return byId;
+            }
+        }
+
+        var exact = deleted.Where(cue => cue.Identity == slot.Identity).ToList();
+        if (exact.Count == 1)
+        {
+            return exact[0];
+        }
+
+        var same = deleted.Where(cue => AssClock.SameInstant(cue.Identity, slot.Identity)).ToList();
+        return same.Count == 1 ? same[0] : null;
     }
 
     private static SpeakerDecision? DecisionFor(
