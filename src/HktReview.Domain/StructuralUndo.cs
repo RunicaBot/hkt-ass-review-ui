@@ -9,3 +9,5 @@ public closed record class StructuralUndo(PatchOpKind Done, PatchOpKind Undo, st
 public sealed record MergeUndo() : StructuralUndo(PatchOpKind.Merge, PatchOpKind.UndoMerge, "merge");
 
 public sealed record DeleteUndo() : StructuralUndo(PatchOpKind.Delete, PatchOpKind.UndoDelete, "delete");
+
+public sealed record PurgeUndo() : StructuralUndo(PatchOpKind.Purge, PatchOpKind.UndoPurge, "purge");

@@ -17,6 +17,8 @@ public static class CueEdit
         {
             case PatchOpKind.UndoMerge:
             case PatchOpKind.UndoDelete:
+            case PatchOpKind.Purge:
+            case PatchOpKind.UndoPurge:
                 return new CueEditResult(warnings, removed, upserts, Refold: true);
             case PatchOpKind.Retime:
             case PatchOpKind.SetText:
@@ -108,6 +110,78 @@ public static class CueEdit
         }
 
         live.Insert(target, cue);
+        restored = cue;
+        return true;
+    }
+
+    /// <summary>
+    /// Takes a deleted cue out of the review list. An insert's identity becomes free.
+    /// An original cue stays spent so the subtitle delete still holds.
+    /// </summary>
+    public static bool TryPurge(
+        List<EffectiveCue> deleted,
+        HashSet<string> spent,
+        PatchOp op,
+        out EffectiveCue purged,
+        List<string> warnings)
+    {
+        purged = null!;
+        var index = FindDeleted(deleted, op);
+        if (index < 0)
+        {
+            warnings.Add(string.IsNullOrEmpty(op.CueId)
+                ? $"No deleted cue with start {op.Start}."
+                : $"No deleted cue with cue_id {op.CueId}.");
+            return false;
+        }
+
+        purged = deleted[index];
+        deleted.RemoveAt(index);
+        if (purged.CueId.StartsWith("insert:", StringComparison.Ordinal))
+        {
+            Forget(spent, purged.Identity);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Puts the newest purged cue back on the deleted list. An insert whose time is now taken stays purged.
+    /// </summary>
+    public static bool TryUndoPurge(
+        List<EffectiveCue> deleted,
+        List<EffectiveCue> purged,
+        HashSet<string> spent,
+        out EffectiveCue restored,
+        List<string> warnings)
+    {
+        restored = null!;
+        if (purged.Count == 0)
+        {
+            warnings.Add("No purged line.");
+            return false;
+        }
+
+        var cue = purged[^1];
+        if (cue.CueId.StartsWith("insert:", StringComparison.Ordinal) && IsSpent(spent, cue.Identity))
+        {
+            warnings.Add($"Cannot restore the purged insert at {cue.Identity}; that time is in use.");
+            return false;
+        }
+
+        purged.RemoveAt(purged.Count - 1);
+        if (cue.CueId.StartsWith("insert:", StringComparison.Ordinal))
+        {
+            Remember(spent, cue.Identity);
+        }
+
+        var target = 0;
+        while (target < deleted.Count && Compare(deleted[target], cue) <= 0)
+        {
+            target++;
+        }
+
+        deleted.Insert(target, cue);
         restored = cue;
         return true;
     }

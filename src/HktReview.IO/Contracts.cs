@@ -65,4 +65,10 @@ public interface ISpeakerDecisionLog
     /// Appends a <c>delete_note</c> audit line and rewrites the canonical decision without <c>note</c>.
     /// </summary>
     void AppendNoteDeletion(string showDirectory, SpeakerDecision decision, ExportContext? context = null);
+
+    /// <summary>
+    /// Rewrites the canonical speaker file from <paramref name="latestInWriteOrder"/>,
+    /// leaving out a decision for a cue that is currently purged.
+    /// </summary>
+    void ReplaceCanonical(string showDirectory, IReadOnlyList<SpeakerDecision> latestInWriteOrder, ExportContext? context = null);
 }

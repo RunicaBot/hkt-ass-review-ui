@@ -17,6 +17,7 @@ public static class CueFold
         var warnings = new List<string>();
         HashSet<string> spent = [with(StringComparer.Ordinal)];
         var nextOrder = cues.Count;
+        var purged = new List<MutableCue>();
 
         foreach (var op in PatchCollapse.WithoutUndone(ops))
         {
@@ -98,6 +99,9 @@ public static class CueFold
                 case PatchOpKind.Insert:
                     Insert(working, spent, op, warnings, ref nextOrder);
                     break;
+                case PatchOpKind.Purge:
+                    Purge(working, spent, op, warnings, purged);
+                    break;
             }
         }
 
@@ -109,14 +113,43 @@ public static class CueFold
             .ThenBy(cue => cue.SubOrder)
             .ToList();
         var deleted = working
-            .Where(cue => cue.Deleted)
+            .Where(cue => cue.Deleted && !cue.Purged)
             .Select(cue => cue.ToEffective())
             .OrderBy(cue => AssClock.TryParse(cue.DisplayStart, out var cs) ? cs : int.MaxValue)
             .ThenBy(cue => cue.Order)
             .ThenBy(cue => cue.SubOrder)
             .ToList();
+        var purgedCues = purged.Select(cue => cue.ToEffective()).ToList();
 
-        return new FoldResult(displayed, warnings, spent, nextOrder, deleted);
+        return new FoldResult(displayed, warnings, spent, nextOrder, deleted, purgedCues);
+    }
+
+    private static void Purge(
+        List<MutableCue> cues,
+        HashSet<string> spent,
+        PatchOp op,
+        List<string> warnings,
+        List<MutableCue> purged)
+    {
+        var cue = Find(cues, spent, op, warnings, includeDeleted: true);
+        if (cue is null || cue.Purged)
+        {
+            return;
+        }
+
+        cue.Removed = true;
+        cue.Deleted = true;
+        cue.Purged = true;
+        if (cue.CueId.StartsWith("insert:", StringComparison.Ordinal))
+        {
+            Forget(spent, cue.Identity);
+        }
+        else
+        {
+            Remember(spent, cue.Identity);
+        }
+
+        purged.Add(cue);
     }
 
     private static void Retime(List<MutableCue> cues, HashSet<string> spent, PatchOp op, List<string> warnings)
@@ -445,6 +478,15 @@ public static class CueFold
         }
     }
 
+    private static void Forget(HashSet<string> spent, string identity)
+    {
+        spent.Remove(identity);
+        if (AssClock.TryParse(identity, out var cs))
+        {
+            spent.Remove(AssClock.Format(cs));
+        }
+    }
+
     private static CueKind KindFor(string style) =>
         style == "Note" ? CueKind.Note : CueKind.Speech;
 
@@ -491,6 +533,8 @@ public static class CueFold
         public bool Removed { get; set; }
 
         public bool Deleted { get; set; }
+
+        public bool Purged { get; set; }
 
         public static MutableCue From(AssCue cue, int order) => new()
         {

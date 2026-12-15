@@ -257,6 +257,7 @@
         <Button Content="Split at playhead" Command="{Binding SplitCommand}" Margin="0,0,6,6" />
         <Button Content="Merge next" Command="{Binding MergeCommand}" Margin="0,0,6,6" PointerPressed="OnMergePointerPressed" ToolTip.Tip="Left-click merges with the next cue. Right-click undoes the latest merge." />
         <Button Content="{Binding DeleteButtonText}" Command="{Binding DeleteCommand}" Margin="0,0,6,6" PointerPressed="OnDeletePointerPressed" ToolTip.Tip="Left-click deletes the selected cue. On a deleted line it restores that line. Right-click undoes the latest delete." />
+        <Button Content="Delete permanently" Command="{Binding PurgeCommand}" Margin="0,0,6,6" PointerPressed="OnPurgePointerPressed" ToolTip.Tip="Left-click removes the selected deleted line from the review. Right-click brings back the last line removed this way." />
         <Button Content="Insert" Command="{Binding InsertCommand}" Margin="0,0,6,6" />
         <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
       </WrapPanel>

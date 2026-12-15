@@ -168,6 +168,18 @@ public static class ReviewEditor
             At = Stamp(),
         }));
 
+    /// <summary>
+    /// Drops this deleted cue from the review. The history line stays.
+    /// An insert is removed from the canonical subtitle file. An original cue keeps a bare delete.
+    /// </summary>
+    public static EditResult Purge(EffectiveCue cue) =>
+        Done(Id(cue, new PatchOp
+        {
+            Op = PatchOpKind.Purge,
+            Start = cue.Identity,
+            At = Stamp(),
+        }));
+
     /// <summary>Restores this deleted cue. The op names the cue, so an older delete can come back while a later one stays.</summary>
     public static EditResult Undelete(EffectiveCue cue) =>
         Done(Id(cue, new PatchOp

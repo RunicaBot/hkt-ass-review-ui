@@ -56,7 +56,7 @@ public sealed class SubtitlePatchLog : ISubtitlePatchLog
 
         MigrateLegacy(canonical, history);
         JsonlLog.Append(history, op);
-        var collapsed = PatchCollapse.Latest(JsonlLog.Read<PatchOp>(history));
+        var collapsed = PatchCollapse.Canonical(JsonlLog.Read<PatchOp>(history));
         var lines = new List<string> { JsonSerializer.Serialize(context.Header(), ReviewJson.Options) };
         lines.AddRange(collapsed.Select(item => JsonSerializer.Serialize(item, ReviewJson.Options)));
         JsonlLog.ReplaceRaw(canonical, lines);

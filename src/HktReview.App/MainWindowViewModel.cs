@@ -34,6 +34,8 @@ public sealed class MainWindowViewModel : Observable
     private List<EffectiveCue> _cues = [];
     private readonly List<EffectiveCue> _deleted = [];
     private readonly List<CueRow> _deletedRows = [];
+    private readonly List<EffectiveCue> _purged = [];
+    private readonly Dictionary<string, SpeakerDecision> _hiddenDecisions = new(StringComparer.Ordinal);
     private CancellationTokenSource? _canonicalDelay;
     private bool _speakerDirty;
     private bool _patchDirty;
@@ -153,6 +155,7 @@ public sealed class MainWindowViewModel : Observable
         SplitCommand = new RelayCommand(SplitAtPlayhead, () => CanTimeEdit);
         MergeCommand = new RelayCommand(MergeNext, () => HasSelection);
         DeleteCommand = new RelayCommand(DeleteSelected, () => HasSelection);
+        PurgeCommand = new RelayCommand(PurgeSelected, () => CanPurge);
         InsertCommand = new RelayCommand(() => Insert(note: false), () => HasVideo && HasShow);
         InsertNoteCommand = new RelayCommand(() => Insert(note: true), () => HasVideo && HasShow);
         SetTextCommand = new RelayCommand(ApplyText, () => HasSelection);
@@ -235,6 +238,8 @@ public sealed class MainWindowViewModel : Observable
 
     public RelayCommand DeleteCommand { get; }
 
+    public RelayCommand PurgeCommand { get; }
+
     public RelayCommand InsertCommand { get; }
 
     public RelayCommand InsertNoteCommand { get; }
@@ -276,6 +281,9 @@ public sealed class MainWindowViewModel : Observable
     public RelayCommand ShowDeletedCommand { get; }
 
     public string DeleteButtonText => Selected?.Cue.Deleted == true ? "Undelete" : "Delete";
+
+    /// <summary>True only in Deleted lines while a deleted line is selected.</summary>
+    public bool CanPurge => _queueMode == CueQueueMode.Deleted && Selected?.Cue.Deleted == true;
 
     public CueQueueMode QueueMode => _queueMode;
 
@@ -1231,6 +1239,16 @@ public sealed class MainWindowViewModel : Observable
         Commit(ReviewEditor.Delete(cue), "delete");
     }
 
+    private void PurgeSelected()
+    {
+        if (!CanPurge || !TryCue(time: false, out var cue))
+        {
+            return;
+        }
+
+        Commit(ReviewEditor.Purge(cue), "purge");
+    }
+
     /// <summary>
     /// Right-click Merge. Cancels the latest merge that is still in the log.
     /// A later delete of that cue is a separate action and stays until Delete is undone.
@@ -1239,6 +1257,38 @@ public sealed class MainWindowViewModel : Observable
 
     /// <summary>Right-click Delete. Cancels the latest delete that is still in the log.</summary>
     public void UndoDelete() => UndoStructural(new DeleteUndo());
+
+    /// <summary>Right-click Delete permanently. Restores the latest purged line, still deleted.</summary>
+    public void UndoPurge()
+    {
+        if (_showDirectory is null || !_writesEnabled)
+        {
+            Status = "Open a show folder before editing.";
+            return;
+        }
+
+        if (_subtitleStale)
+        {
+            Status = _subtitleStaleMessage ?? "Refusing to apply the subtitle patch against this ASS.";
+            return;
+        }
+
+        var target = _collapsed?.Last(PatchOpKind.Purge) ?? _ops.LastOrDefault(op => op.Op == PatchOpKind.Purge);
+        if (target is null)
+        {
+            Status = "No purge to undo.";
+            return;
+        }
+
+        if (target.CueId?.StartsWith("insert:", StringComparison.Ordinal) == true
+            && _cues.Any(cue => cue.Identity == target.Start || AssClock.SameInstant(cue.Identity, target.Start)))
+        {
+            Status = "That time is in use, so the purged insert stays out.";
+            return;
+        }
+
+        Commit(ReviewEditor.Undo(target, PatchOpKind.UndoPurge), "undo purge");
+    }
 
     private void UndoStructural(StructuralUndo undo)
     {
@@ -1486,6 +1536,10 @@ public sealed class MainWindowViewModel : Observable
             _patches.Append(_showDirectory, result.Op, CurrentExport());
             _ops = _patches.Read(_showDirectory).ToList();
             var warnings = Rebuild(identity, result.Op);
+            if (result.Op.Op is PatchOpKind.Purge or PatchOpKind.UndoPurge)
+            {
+                _decisionsLog.ReplaceCanonical(_showDirectory, CurrentDecisions(), CurrentExport());
+            }
             Status = warnings.Count > 0
                 ? string.Join(" ", warnings)
                 : $"Wrote {verb} to {ShowPaths.SubtitlePatch}.";
@@ -1924,6 +1978,9 @@ public sealed class MainWindowViewModel : Observable
             _restoring = false;
             RefreshDetail();
         }
+
+        Raise(nameof(CanPurge));
+        PurgeCommand.RaiseCanExecuteChanged();
     }
 
     private bool CommitSpeaker(SpeakerEditResult result, string verb, bool advance = false, bool advanceInAll = false)
@@ -2136,6 +2193,13 @@ public sealed class MainWindowViewModel : Observable
             _cues = fold.Cues.ToList();
             _deleted.Clear();
             _deleted.AddRange(fold.DeletedCues);
+            _purged.Clear();
+            _purged.AddRange(fold.PurgedCues);
+            if (ReferenceEquals(_decisions, _decisionMap))
+            {
+                ShowDecisionsNoLongerPurgedLocked();
+                HideDecisionsForPurgedLocked();
+            }
         }
 
         _spent.Clear();
@@ -2160,13 +2224,31 @@ public sealed class MainWindowViewModel : Observable
         }
 
         ApplyRows(fold.Cues, reselect, op);
-        if (_queueMode == CueQueueMode.Deleted && reselect is not null)
+        if (_queueMode == CueQueueMode.Deleted && op?.Op == PatchOpKind.UndoPurge)
+        {
+            var back = _deletedRows.FirstOrDefault(row =>
+                (!string.IsNullOrEmpty(op.CueId) && row.Cue.CueId == op.CueId) || row.Cue.Identity == op.Start);
+            if (back is not null && !ReferenceEquals(Selected, back))
+            {
+                Selected = back;
+            }
+        }
+        else if (_queueMode == CueQueueMode.Deleted && reselect is not null)
         {
             var again = _deletedRows.FirstOrDefault(row => row.Cue.Identity == reselect);
             if (again is not null && !ReferenceEquals(Selected, again))
             {
                 Selected = again;
             }
+            else if (again is null && op?.Op == PatchOpKind.Purge && !ReferenceEquals(Selected, _deletedRows.FirstOrDefault()))
+            {
+                Selected = _deletedRows.FirstOrDefault();
+            }
+        }
+
+        if (_speakerDirty && _deferWrites)
+        {
+            ScheduleCanonical();
         }
 
         return fold.Warnings;
@@ -2271,6 +2353,204 @@ public sealed class MainWindowViewModel : Observable
         Follow(row, focus: true, scroll: true);
         RefreshDetail();
         return warnings;
+    }
+
+    private IReadOnlyList<string> PurgeShown(PatchOp op)
+    {
+        var parked = _queueMode == CueQueueMode.Deleted ? Successor(Selected) : null;
+        var warnings = new List<string>();
+        EffectiveCue purged;
+        var purgedOk = false;
+        lock (_modelGate)
+        {
+            purgedOk = CueEdit.TryPurge(_deleted, _spent, op, out purged, warnings);
+            if (purgedOk)
+            {
+                _purged.Add(purged);
+                HideDecisionsForPurgedLocked();
+            }
+        }
+
+        if (!purgedOk)
+        {
+            return Rebuild(Selected?.Cue.Identity, op);
+        }
+
+        if (parked is not null)
+        {
+            Selected = parked;
+        }
+        else if (Selected?.Cue.Identity == purged.Identity)
+        {
+            Selected = null;
+        }
+
+        for (var i = 0; i < _deletedRows.Count; i++)
+        {
+            if (_deletedRows[i].Cue.Identity == purged.Identity && _deletedRows[i].Cue.CueId == purged.CueId)
+            {
+                _deletedRows.RemoveAt(i);
+                break;
+            }
+        }
+
+        if (_queueMode == CueQueueMode.Deleted)
+        {
+            SyncVisible();
+        }
+
+        if (_speakerDirty)
+        {
+            ScheduleCanonical();
+        }
+
+        RefreshDetail();
+        return warnings;
+    }
+
+    private IReadOnlyList<string> UndoPurgeShown(PatchOp op)
+    {
+        var warnings = new List<string>();
+        if (_purged.Count == 0)
+        {
+            return Rebuild(op.Start, op);
+        }
+
+        var top = _purged[^1];
+        var sameCue = string.IsNullOrEmpty(op.CueId)
+            ? top.Identity == op.Start || AssClock.SameInstant(top.Identity, op.Start)
+            : top.CueId == op.CueId;
+        if (!sameCue)
+        {
+            return Rebuild(op.Start, op);
+        }
+
+        EffectiveCue restored;
+        lock (_modelGate)
+        {
+            if (!CueEdit.TryUndoPurge(_deleted, _purged, _spent, out restored, warnings))
+            {
+                return warnings;
+            }
+
+            ShowDecisionsNoLongerPurgedLocked();
+        }
+
+        var row = RowFor(restored);
+        var at = CueEdit.IndexOf(_deleted, restored);
+        if (at < 0 || at > _deletedRows.Count)
+        {
+            at = _deletedRows.Count;
+        }
+
+        _deletedRows.Insert(at, row);
+        if (_queueMode != CueQueueMode.Deleted)
+        {
+            _queueMode = CueQueueMode.Deleted;
+            Raise(nameof(QueueMode));
+        }
+
+        SyncVisible();
+        Follow(row, focus: true, scroll: true);
+        if (_speakerDirty)
+        {
+            ScheduleCanonical();
+        }
+
+        RefreshDetail();
+        return warnings;
+    }
+
+    private void HideDecisionsForPurgedLocked()
+    {
+        if (!ReferenceEquals(_decisions, _decisionMap) || _purged.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var pair in _decisionMap.ToList())
+        {
+            if (!CoversOnlyPurged(pair.Value))
+            {
+                continue;
+            }
+
+            _decisionMap.Remove(pair.Key);
+            _decisionOrder.Remove(pair.Key);
+            _hiddenDecisions[pair.Key] = pair.Value;
+            _speakerDirty = true;
+        }
+
+        _decisions = _decisionMap;
+    }
+
+    private void ShowDecisionsNoLongerPurgedLocked()
+    {
+        if (!ReferenceEquals(_decisions, _decisionMap) || _hiddenDecisions.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var pair in _hiddenDecisions.ToList())
+        {
+            if (CoversOnlyPurged(pair.Value))
+            {
+                continue;
+            }
+
+            _hiddenDecisions.Remove(pair.Key);
+            RememberDecision(pair.Value);
+            _speakerDirty = true;
+        }
+    }
+
+    private bool CoversOnlyPurged(SpeakerDecision decision)
+    {
+        if (_purged.Count == 0)
+        {
+            return false;
+        }
+
+        if (decision.Parts is { Count: > 0 } parts)
+        {
+            foreach (var part in parts)
+            {
+                if (string.IsNullOrEmpty(part.CueId) || _purged.All(cue => cue.CueId != part.CueId))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        foreach (var cue in _purged)
+        {
+            if (!string.IsNullOrEmpty(decision.CueId) && !string.IsNullOrEmpty(cue.CueId))
+            {
+                if (decision.CueId == cue.CueId)
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (decision.CueStart == cue.Identity || AssClock.SameInstant(decision.CueStart, cue.Identity))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private List<SpeakerDecision> CurrentDecisions()
+    {
+        lock (_modelGate)
+        {
+            return _decisions.Values.ToList();
+        }
     }
 
     private void ApplyRows(IReadOnlyList<EffectiveCue> cues, string? reselect, PatchOp? op = null)
@@ -2485,7 +2765,7 @@ public sealed class MainWindowViewModel : Observable
             return false;
         }
 
-        if (patch.Op is PatchOpKind.Note or PatchOpKind.DeleteNote or PatchOpKind.Undelete)
+        if (patch.Op is PatchOpKind.Note or PatchOpKind.DeleteNote or PatchOpKind.Undelete or PatchOpKind.Purge or PatchOpKind.UndoPurge)
         {
             return false;
         }
@@ -2699,6 +2979,16 @@ public sealed class MainWindowViewModel : Observable
         if (op.Op == PatchOpKind.Undelete)
         {
             return RestoreDeleted(op);
+        }
+
+        if (op.Op == PatchOpKind.Purge)
+        {
+            return PurgeShown(op);
+        }
+
+        if (op.Op == PatchOpKind.UndoPurge)
+        {
+            return UndoPurgeShown(op);
         }
 
         CueEditResult edit;
@@ -3306,6 +3596,7 @@ public sealed class MainWindowViewModel : Observable
         {
             _decisionMap.Clear();
             _decisionOrder.Clear();
+            _hiddenDecisions.Clear();
             foreach (var decision in decisions)
             {
                 _decisionMap[decision.CueStart] = decision;
@@ -3444,7 +3735,7 @@ public sealed class MainWindowViewModel : Observable
 
         if (ops is not null)
         {
-            _writes.Rewrite(Path.Combine(directory, ShowPaths.SubtitlePatch), SubtitlePatchLog.CanonicalLines(ops, context));
+            _writes.Rewrite(Path.Combine(directory, ShowPaths.SubtitlePatch), SubtitlePatchLog.CanonicalLines(PatchCollapse.Canonical(ops), context));
         }
     }
 
@@ -3616,6 +3907,8 @@ public sealed class MainWindowViewModel : Observable
         _cues = [];
         _deleted.Clear();
         _deletedRows.Clear();
+        _purged.Clear();
+        _hiddenDecisions.Clear();
         _spent.Clear();
         _nextOrder = 0;
         FillDecisions([]);
@@ -3749,6 +4042,8 @@ public sealed class MainWindowViewModel : Observable
         MergeCommand.RaiseCanExecuteChanged();
         DeleteCommand.RaiseCanExecuteChanged();
         Raise(nameof(DeleteButtonText));
+        Raise(nameof(CanPurge));
+        PurgeCommand.RaiseCanExecuteChanged();
         InsertCommand.RaiseCanExecuteChanged();
         InsertNoteCommand.RaiseCanExecuteChanged();
         SetTextCommand.RaiseCanExecuteChanged();

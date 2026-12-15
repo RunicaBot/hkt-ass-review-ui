@@ -131,11 +131,11 @@ public sealed record ReviewCounts
     [JsonPropertyName("merge_events")]
     public int MergeEvents { get; init; }
 
-    /// <summary>Insert ops still in effect, including one that was later deleted and is now a delete row.</summary>
+    /// <summary>Insert ops still in effect, including one that was later deleted and is now a delete row. A purged insert is not counted.</summary>
     [JsonPropertyName("insert_events")]
     public int InsertEvents { get; init; }
 
-    /// <summary>Delete ops still in effect.</summary>
+    /// <summary>Delete ops still in effect. A purged line is not counted.</summary>
     [JsonPropertyName("delete_events")]
     public int DeleteEvents { get; init; }
 }
@@ -615,7 +615,17 @@ public static class ReviewLineExport
         var inserts = 0;
         var deletes = 0;
         var nextInsert = source.Count;
-        foreach (var op in PatchCollapse.WithoutUndone(ops))
+        var active = PatchCollapse.WithoutUndone(ops);
+        HashSet<string> purgedIds = [with(StringComparer.Ordinal)];
+        foreach (var op in active)
+        {
+            if (op.Op == PatchOpKind.Purge && !string.IsNullOrEmpty(op.CueId))
+            {
+                purgedIds.Add(op.CueId);
+            }
+        }
+
+        foreach (var op in active)
         {
             switch (op.Op)
             {
@@ -623,11 +633,20 @@ public static class ReviewLineExport
                     if (Find(slots, op) is { } deleted)
                     {
                         deleted.Removed = true;
-                        deleted.Op = "delete";
                         deleted.Touched = true;
-                        deletes++;
+                        if (purgedIds.Contains(deleted.CueId))
+                        {
+                            deleted.Op = "purged";
+                        }
+                        else
+                        {
+                            deleted.Op = "delete";
+                            deletes++;
+                        }
                     }
 
+                    break;
+                case PatchOpKind.Purge:
                     break;
                 case PatchOpKind.Merge:
                     if (Find(slots, op) is { } survivor)
@@ -684,6 +703,11 @@ public static class ReviewLineExport
                     if (!string.IsNullOrWhiteSpace(op.NewEnd) && !string.IsNullOrWhiteSpace(op.Text))
                     {
                         var id = string.IsNullOrEmpty(op.CueId) ? "insert:" + op.Start : op.CueId;
+                        if (purgedIds.Contains(id))
+                        {
+                            break;
+                        }
+
                         slots.Add(new Slot
                         {
                             CueId = id,

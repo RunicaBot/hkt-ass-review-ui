@@ -2382,6 +2382,7 @@ public class ReviewTests
         {
             MergeUndo merge => merge.Verb,
             DeleteUndo delete => delete.Verb,
+            PurgeUndo purge => purge.Verb,
         };
         Assert.Equal("merge", Verb(new MergeUndo()));
         Assert.Equal(PatchOpKind.Merge, new MergeUndo().Done);
@@ -2389,6 +2390,9 @@ public class ReviewTests
         Assert.Equal("delete", Verb(new DeleteUndo()));
         Assert.Equal(PatchOpKind.Delete, new DeleteUndo().Done);
         Assert.Equal(PatchOpKind.UndoDelete, new DeleteUndo().Undo);
+        Assert.Equal("purge", Verb(new PurgeUndo()));
+        Assert.Equal(PatchOpKind.Purge, new PurgeUndo().Done);
+        Assert.Equal(PatchOpKind.UndoPurge, new PurgeUndo().Undo);
 
         var directory = CopySample();
         var store = new OverlapReviewStore();
@@ -2689,6 +2693,322 @@ public class ReviewTests
             reloaded.Selected = back;
             Assert.Contains("checked the take", reloaded.Detail);
             Assert.Contains("not this speaker", reloaded.Detail);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+            queue.Dispose();
+        }
+    }
+
+    [Fact]
+    public void PurgeDropsAnInsertFromExportAndLeavesABareDeleteForAnOriginal()
+    {
+        var source = new AssDialogueReader().Read(Path.Combine(RepoRoot(), "samples", "one-show", "sample.en.ass"));
+        var live = CueFold.Apply(source, []).Cues;
+        var original = live[0];
+        var noted = ReviewEditor.AddNote(original, "cut this");
+        var afterNote = CueFold.Apply(source, [noted.Op!]);
+        var deleted = ReviewEditor.Delete(afterNote.Cues.Single(cue => cue.CueId == original.CueId));
+        var inserted = ReviewEditor.Insert(afterNote.Cues, afterNote.SpentIdentities, 6.5, "Cheer.", "Kokoha Eguchi", note: false);
+        var withInsert = CueFold.Apply(source, [noted.Op!, deleted.Op!, inserted.Op!]);
+        var insertCue = withInsert.Cues.Single(cue => cue.Text == "Cheer.");
+        var insertNote = ReviewEditor.AddNote(insertCue, "extra take");
+        var notedInsert = CueFold.Apply(source, [noted.Op!, deleted.Op!, inserted.Op!, insertNote.Op!]);
+        var insertDelete = ReviewEditor.Delete(notedInsert.Cues.Single(cue => cue.CueId == insertCue.CueId));
+        var purgeInsert = ReviewEditor.Purge(notedInsert.Cues.Single(cue => cue.CueId == insertCue.CueId) with { Deleted = true });
+        var deletedOriginal = CueFold.Apply(source, [noted.Op!, deleted.Op!]).DeletedCues.Single();
+        var purgeOriginal = ReviewEditor.Purge(deletedOriginal);
+        PatchOp[] history =
+        [
+            noted.Op!,
+            deleted.Op!,
+            inserted.Op!,
+            insertNote.Op!,
+            insertDelete.Op!,
+            purgeInsert.Op!,
+            purgeOriginal.Op!,
+        ];
+
+        Assert.Contains(history, op => op.Op == PatchOpKind.Purge && op.CueId == insertCue.CueId);
+        Assert.Contains(history, op => op.Op == PatchOpKind.Purge && op.CueId == original.CueId);
+        var canonical = PatchCollapse.Canonical(history);
+        Assert.DoesNotContain(canonical, op => op.Op == PatchOpKind.Purge);
+        Assert.DoesNotContain(canonical, op => op.CueId == insertCue.CueId);
+        Assert.DoesNotContain(canonical, op => op.Op == PatchOpKind.Note);
+        var bare = Assert.Single(canonical, op => op.Op == PatchOpKind.Delete);
+        Assert.Equal(original.CueId, bare.CueId);
+        Assert.Null(bare.Comment);
+
+        var older = new[] { noted.Op!, deleted.Op! };
+        Assert.Equal(
+            older.Select(op => JsonSerializer.Serialize(op, ReviewJson.Options)),
+            PatchCollapse.Canonical(older).Select(op => JsonSerializer.Serialize(op, ReviewJson.Options)));
+
+        var folded = CueFold.Apply(source, history);
+        Assert.DoesNotContain(folded.Cues, cue => cue.CueId == original.CueId || cue.CueId == insertCue.CueId);
+        Assert.DoesNotContain(folded.DeletedCues, cue => cue.CueId == original.CueId || cue.CueId == insertCue.CueId);
+        Assert.Equal([insertCue.CueId, original.CueId], folded.PurgedCues.Select(cue => cue.CueId).ToArray());
+
+        var decisions = new Dictionary<string, SpeakerDecision>(StringComparer.Ordinal)
+        {
+            [original.Identity] = new SpeakerDecision
+            {
+                Action = new FixedSpeaker(),
+                CueStart = original.Identity,
+                CueId = original.CueId,
+                Speaker = "Kokoha Eguchi",
+                Note = "wrong person",
+            },
+            [insertCue.Identity] = new SpeakerDecision
+            {
+                Action = new FixedSpeaker(),
+                CueStart = insertCue.Identity,
+                CueId = insertCue.CueId,
+                Speaker = "Kokoha Eguchi",
+                Note = "not a line",
+            },
+        };
+        var exported = ExportLines(source, history, folded.Cues, decisions);
+        var rows = DataRows(exported.LinesTsv);
+        Assert.DoesNotContain(rows, row => row[2] == "delete");
+        Assert.DoesNotContain(rows, row => row[1] == original.CueId);
+        Assert.DoesNotContain(rows, row => row[2] == "insert");
+        Assert.Equal(0, exported.Summary.Counts.Deletes);
+        Assert.Equal(0, exported.Summary.Counts.DeleteEvents);
+        Assert.Equal(0, exported.Summary.Counts.Inserts);
+        Assert.Equal(0, exported.Summary.Counts.InsertEvents);
+        Assert.Equal(folded.Cues.Count, exported.Summary.Counts.LinesTotal);
+
+        var undoOriginal = ReviewEditor.Undo(purgeOriginal.Op!, PatchOpKind.UndoPurge);
+        var afterOriginal = history.Append(undoOriginal.Op!).ToArray();
+        var originalBack = CueFold.Apply(source, afterOriginal);
+        var restoredOriginal = Assert.Single(originalBack.DeletedCues);
+        Assert.Equal(original.CueId, restoredOriginal.CueId);
+        Assert.Equal(["cut this"], restoredOriginal.LineNotes);
+        Assert.Equal([insertCue.CueId], originalBack.PurgedCues.Select(cue => cue.CueId).ToArray());
+        var originalRow = ExportLines(source, afterOriginal, originalBack.Cues, decisions);
+        var originalDelete = Assert.Single(DataRows(originalRow.LinesTsv), row => row[2] == "delete");
+        Assert.Equal(original.CueId, originalDelete[1]);
+        Assert.Contains("cut this", originalDelete[15]);
+        Assert.Contains("wrong person", originalDelete[15]);
+        Assert.Equal(1, originalRow.Summary.Counts.Deletes);
+        Assert.Equal(0, originalRow.Summary.Counts.InsertEvents);
+
+        var undoInsert = ReviewEditor.Undo(purgeInsert.Op!, PatchOpKind.UndoPurge);
+        var afterBoth = afterOriginal.Append(undoInsert.Op!).ToArray();
+        var bothBack = CueFold.Apply(source, afterBoth);
+        Assert.Empty(bothBack.PurgedCues);
+        Assert.Equal(["cut this"], bothBack.DeletedCues.Single(cue => cue.CueId == original.CueId).LineNotes);
+        Assert.Equal(["extra take"], bothBack.DeletedCues.Single(cue => cue.CueId == insertCue.CueId).LineNotes);
+        var bothRows = ExportLines(source, afterBoth, bothBack.Cues, decisions);
+        Assert.Equal(2, bothRows.Summary.Counts.Deletes);
+        Assert.Equal(2, bothRows.Summary.Counts.DeleteEvents);
+        Assert.Equal(1, bothRows.Summary.Counts.InsertEvents);
+        Assert.Equal(0, bothRows.Summary.Counts.Inserts);
+        var insertRow = Assert.Single(DataRows(bothRows.LinesTsv), row => row[2] == "delete" && row[1] == "");
+        Assert.Contains("extra take", insertRow[15]);
+        Assert.Contains("not a line", insertRow[15]);
+
+        var crossed = PatchCollapse.WithoutUndone([deleted.Op!, purgeOriginal.Op!, undoOriginal.Op!]);
+        Assert.Contains(crossed, op => op.Op == PatchOpKind.Delete && op.CueId == original.CueId);
+        Assert.DoesNotContain(crossed, op => op.Op == PatchOpKind.Purge);
+        var poppedDelete = PatchCollapse.WithoutUndone(
+            [deleted.Op!, purgeOriginal.Op!, ReviewEditor.Undo(deleted.Op!, PatchOpKind.UndoDelete).Op!]);
+        Assert.DoesNotContain(poppedDelete, op => op.Op == PatchOpKind.Delete);
+        Assert.Contains(poppedDelete, op => op.Op == PatchOpKind.Purge);
+    }
+
+    [Fact]
+    public void DeletedViewPurgesTheSelectedLineAndRightClickRestoresIt()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, clock) = OpenView(deferWrites: true, writes: queue);
+            var directory = view.ShowDirectory!;
+            var baseline = view.Rows.Count;
+            var kept = view.Rows[2];
+            view.Selected = view.Rows[0];
+            Assert.False(view.CanPurge);
+            Assert.False(view.PurgeCommand.CanExecute(null));
+
+            var original = view.Selected.Cue;
+            view.LineNoteText = "cut this";
+            view.AddLineNoteCommand.Execute(null);
+            view.DeleteCommand.Execute(null);
+            var second = view.Selected!.Cue;
+            view.LineNoteText = "also cut";
+            view.AddLineNoteCommand.Execute(null);
+            view.DeleteCommand.Execute(null);
+
+            view.SyncPlayhead();
+            clock.PositionSeconds = 6.5;
+            view.SelectedSpeaker = "Kokoha Eguchi";
+            view.EditorText = "A new line";
+            view.InsertCommand.Execute(null);
+            var inserted = view.Rows.Single(row => row.Text == "A new line");
+            view.Selected = inserted;
+            view.LineNoteText = "extra take";
+            view.AddLineNoteCommand.Execute(null);
+            view.SpeakerNoteText = "not a line";
+            view.SaveSpeakerNoteCommand.Execute(null);
+            Assert.DoesNotContain("before a speaker note", view.Status);
+            view.DeleteCommand.Execute(null);
+            Assert.Same(kept, view.Rows.Single(row => row.Cue.Identity == kept.Cue.Identity));
+
+            view.SetQueue(CueQueueMode.Deleted);
+            Assert.Equal(3, view.VisibleRows.Count);
+            Assert.True(view.CanPurge);
+            Assert.True(view.PurgeCommand.CanExecute(null));
+            view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == original.CueId);
+            view.SpeakerNoteText = "wrong person";
+            view.SaveSpeakerNoteCommand.Execute(null);
+            view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == second.CueId);
+            view.SpeakerNoteText = "second voice";
+            view.SaveSpeakerNoteCommand.Execute(null);
+
+            view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == inserted.Cue.CueId);
+            view.PurgeCommand.Execute(null);
+            Assert.DoesNotContain(view.VisibleRows, row => row.Cue.CueId == inserted.Cue.CueId);
+            Assert.True(view.CanPurge);
+            Assert.Same(kept, view.Rows.Single(row => row.Cue.Identity == kept.Cue.Identity));
+            view.SaveAndExportReview();
+
+            var history = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitleHistory));
+            Assert.Contains("\"op\":\"purge\"", history);
+            Assert.Contains("insert:0:00:06.50", history);
+            Assert.Contains("extra take", history);
+            var canonical = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch));
+            Assert.DoesNotContain("insert:0:00:06.50", canonical);
+            Assert.DoesNotContain("extra take", canonical);
+            Assert.DoesNotContain("\"op\":\"purge\"", canonical);
+            var speakers = File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+            Assert.DoesNotContain("insert:0:00:06.50", speakers);
+            Assert.DoesNotContain("not a line", speakers);
+            Assert.Contains("wrong person", speakers);
+            Assert.Contains("second voice", speakers);
+            Assert.Contains("not a line", File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerHistory)));
+            var rows = DataRows(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewLines)));
+            Assert.DoesNotContain(rows, row => row[2] == "insert" || row[1] == "");
+            Assert.Equal(2, rows.Count(row => row[2] == "delete"));
+            using (var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewSummary))))
+            {
+                var counts = summary.RootElement.GetProperty("counts");
+                Assert.Equal(0, counts.GetProperty("inserts").GetInt32());
+                Assert.Equal(0, counts.GetProperty("insert_events").GetInt32());
+                Assert.Equal(2, counts.GetProperty("deletes").GetInt32());
+                Assert.Equal(2, counts.GetProperty("delete_events").GetInt32());
+                Assert.Equal(baseline, counts.GetProperty("lines_total").GetInt32());
+            }
+
+            view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == second.CueId);
+            view.PurgeCommand.Execute(null);
+            view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == original.CueId);
+            view.PurgeCommand.Execute(null);
+            Assert.Empty(view.VisibleRows);
+            Assert.False(view.CanPurge);
+            Assert.False(view.PurgeCommand.CanExecute(null));
+            Assert.Same(kept, view.Rows.Single(row => row.Cue.Identity == kept.Cue.Identity));
+            view.SaveAndExportReview();
+
+            var purgedRows = DataRows(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewLines)));
+            Assert.DoesNotContain(purgedRows, row => row[2] == "delete");
+            Assert.DoesNotContain(purgedRows, row => row[1] == original.CueId || row[1] == second.CueId);
+            using (var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewSummary))))
+            {
+                var counts = summary.RootElement.GetProperty("counts");
+                Assert.Equal(0, counts.GetProperty("deletes").GetInt32());
+                Assert.Equal(0, counts.GetProperty("delete_events").GetInt32());
+                Assert.Equal(0, counts.GetProperty("inserts").GetInt32());
+                Assert.Equal(0, counts.GetProperty("insert_events").GetInt32());
+                Assert.Equal(baseline - 2, counts.GetProperty("lines_total").GetInt32());
+            }
+
+            view.FlushWrites();
+            canonical = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch));
+            Assert.Contains("\"op\":\"delete\"", canonical);
+            Assert.Contains("\"cue_id\":\"0\"", canonical);
+            Assert.Contains("\"cue_id\":\"1\"", canonical);
+            Assert.DoesNotContain("cut this", canonical);
+            Assert.DoesNotContain("also cut", canonical);
+            Assert.DoesNotContain("insert:", canonical);
+            Assert.DoesNotContain("\"op\":\"purge\"", canonical);
+            history = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitleHistory));
+            Assert.Equal(3, history.Split("\"op\":\"purge\"").Length - 1);
+            Assert.Contains("cut this", history);
+            Assert.Contains("extra take", history);
+            speakers = File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+            Assert.DoesNotContain("wrong person", speakers);
+            Assert.DoesNotContain("second voice", speakers);
+            Assert.DoesNotContain("not a line", speakers);
+
+            view.UndoPurge();
+            var restoredOriginal = Assert.Single(view.VisibleRows);
+            Assert.Equal(original.CueId, restoredOriginal.Cue.CueId);
+            Assert.Equal(CueQueueMode.Deleted, view.QueueMode);
+            Assert.Contains("cut this", view.Detail);
+            Assert.Contains("wrong person", view.Detail);
+            Assert.True(view.CanPurge);
+
+            view.UndoPurge();
+            view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == second.CueId);
+            Assert.Contains("also cut", view.Detail);
+            Assert.Contains("second voice", view.Detail);
+            Assert.DoesNotContain(view.VisibleRows, row => row.Cue.CueId.StartsWith("insert:", StringComparison.Ordinal));
+
+            view.UndoPurge();
+            view.Selected = view.VisibleRows.Single(row => row.Text == "A new line");
+            Assert.Contains("extra take", view.Detail);
+            Assert.Contains("not a line", view.Detail);
+            Assert.Equal(3, view.VisibleRows.Count);
+
+            view.SetQueue(CueQueueMode.All);
+            Assert.False(view.CanPurge);
+            view.SetQueue(CueQueueMode.Deleted);
+            view.Selected = null;
+            Assert.False(view.CanPurge);
+            Assert.False(view.PurgeCommand.CanExecute(null));
+            view.Selected = view.VisibleRows[0];
+            Assert.True(view.PurgeCommand.CanExecute(null));
+
+            view.SaveAndExportReview();
+            var restoredRows = DataRows(File.ReadAllText(Path.Combine(directory, ShowPaths.ReviewLines)));
+            Assert.Contains(restoredRows, row => row[2] == "delete" && row[1] == original.CueId && row[15].Contains("cut this", StringComparison.Ordinal) && row[15].Contains("wrong person", StringComparison.Ordinal));
+            Assert.Contains(restoredRows, row => row[2] == "delete" && row[15].Contains("extra take", StringComparison.Ordinal) && row[15].Contains("not a line", StringComparison.Ordinal));
+            view.FlushWrites();
+            canonical = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitlePatch));
+            Assert.Contains("cut this", canonical);
+            Assert.Contains("extra take", canonical);
+            Assert.Contains("\"cue_id\":\"insert:0:00:06.50\"", canonical);
+            Assert.DoesNotContain("\"op\":\"purge\"", canonical);
+            Assert.DoesNotContain("\"op\":\"undo_purge\"", canonical);
+            history = File.ReadAllText(Path.Combine(directory, ShowPaths.SubtitleHistory));
+            Assert.Equal(3, history.Split("\"op\":\"undo_purge\"").Length - 1);
+            speakers = File.ReadAllText(Path.Combine(directory, ShowPaths.SpeakerDecisions));
+            Assert.Contains("not a line", speakers);
+            Assert.Contains("wrong person", speakers);
+            Assert.Contains("insert:0:00:06.50", speakers);
+
+            var reloadQueue = new ReviewWriteQueue();
+            try
+            {
+                var reloaded = OpenView(directory: directory, deferWrites: true, writes: reloadQueue).View;
+                reloaded.SetQueue(CueQueueMode.Deleted);
+                Assert.Equal(3, reloaded.VisibleRows.Count);
+                reloaded.Selected = reloaded.VisibleRows.Single(row => row.Text == "A new line");
+                Assert.Contains("extra take", reloaded.Detail);
+                Assert.Contains("not a line", reloaded.Detail);
+                reloaded.Selected = reloaded.VisibleRows.Single(row => row.Cue.CueId == original.CueId);
+                Assert.Contains("cut this", reloaded.Detail);
+                Assert.Contains("wrong person", reloaded.Detail);
+                reloaded.FlushWrites();
+            }
+            finally
+            {
+                reloadQueue.ReleaseWrites();
+                reloadQueue.Dispose();
+            }
         }
         finally
         {

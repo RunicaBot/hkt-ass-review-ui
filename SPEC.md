@@ -177,7 +177,7 @@ All five values are always written. Null means the pack had no `show.json` id, n
 
 `<show>/review/review_decisions.history.jsonl` is the raw audit log. A held `Q`/`W`/`E`/`R` is one history line, written on release. Button clicks append one line each. The history file is not the apply file. The first time the writer sees a header-less `review_decisions.jsonl`, it copies those lines into the history file and then rewrites the canonical file.
 
-Collapse keeps the last `retime`, the last `set_text`, and the last `set_speaker` for a cue. The cue key is `cue_id` when present. A line that has only `start` uses that start's `cue_id` when the log associates the start with exactly one `cue_id`, so an older line and a new line for the same cue collapse together. Otherwise the key is `start`. `note`, `merge`, `split`, `insert`, and `delete` are kept. A `delete` does not drop earlier notes. A `delete_note` removes one kept `note` for that cue (`note_index` is the note's place in the current list, and `comment` is the text) and is left out of the canonical file. The history line stays. Editing a line note appends `delete_note` for the old text and a new `note`.
+Collapse keeps the last `retime`, the last `set_text`, and the last `set_speaker` for a cue. The cue key is `cue_id` when present. A line that has only `start` uses that start's `cue_id` when the log associates the start with exactly one `cue_id`, so an older line and a new line for the same cue collapse together. Otherwise the key is `start`. `note`, `merge`, `split`, `insert`, `delete`, and `purge` are kept in the collapsed log the app reloads. A `delete` does not drop earlier notes. A `delete_note` removes one kept `note` for that cue (`note_index` is the note's place in the current list, and `comment` is the text) and is left out of the canonical file. The history line stays. Editing a line note appends `delete_note` for the old text and a new `note`. The canonical file then applies active purges: a purged insert is omitted entirely, and a purged original cue keeps its `delete` only. `purge` and `undo_purge` themselves are history only.
 
 UTF-8 JSONL, no BOM, one object per line, `\n` terminated. A file whose first non-whitespace byte is `[` is a JSON array of the same objects; the reader accepts that form. The writer does not emit the array form.
 
@@ -190,6 +190,8 @@ Each object is a `PatchOp`. `at` is optional ISO-8601 UTC. File order is the app
 | `split` | `start`, `cue_id`, `parts` | Replace the cue with parts. Part 0 keeps identity `start`. Later parts are new cues identified by their own `start` |
 | `delete` | `start`, `cue_id` | Remove the cue from the live list. It stays available for notes. Include `old_start` when the cue was already retimed |
 | `undelete` | `start`, `cue_id` | Restore that deleted cue. A later delete of a different cue stays deleted. `undo_delete` still cancels only the latest delete |
+| `purge` | `start`, `cue_id` | Drop that deleted cue from the review. History keeps the op. The canonical file omits a purged insert, and keeps a bare `delete` for an original cue |
+| `undo_purge` | `start`, `cue_id` | History only. Cancels the latest `purge`. The cue comes back deleted, with its notes |
 | `set_text` | `start`, `cue_id`, `text`, plus preservation fields | Replace Text. Include `old_start` when already retimed |
 | `set_speaker` | `start`, `cue_id`, `name`, plus preservation fields | Replace Name. `name` is the bare name. `guest` and `off_cast` are separate booleans when the op sets them |
 | `insert` | `start`, `cue_id`, `new_end`, `layer`, `style`, `name`, `margin_l`, `margin_r`, `margin_v`, `effect`, `text` | Add a cue. `cue_id` is `insert:<start>`. No `old_start` |
@@ -224,14 +226,14 @@ Fold rules for the cue list:
 2. `retime` changes displayed start and end. Identity stays.
 3. `set_text` and `set_speaker` change Text and Name. A `name` that starts with `Guest:` is stored as the bare name with the guest flag set.
 4. `note` appends `comment` for the detail pane. It does not change Text, times, or Name. `delete_note` removes the note at `note_index` when the comment matches, otherwise the last note with that comment.
-5. `delete` removes the cue from the live list and keeps it as a deleted line. A later `note` or `delete_note` still applies to it. `undelete` puts that cue back. Any other later op for that identity is an error on the status line until the cue is restored.
+5. `delete` removes the cue from the live list and keeps it as a deleted line. A later `note` or `delete_note` still applies to it. `undelete` puts that cue back. `purge` removes it from the deleted list as well. `undo_purge` puts that purged cue back on the deleted list. Any other later op for that identity is an error on the status line until the cue is restored.
 6. `merge` sets the survivor to `text` (not `text` plus `absorbed_text`) and removes the cue named by `with_cue_id` or `with_start`. One merge line is the whole operation; the writer does not also append `delete`.
 7. `split` removes the parent row. Part 0 inherits identity `start` and the parent `cue_id`. Each later part is a new cue.
 8. `insert` appends a cue with identity `start`.
 
 Displayed list order is displayed start, then original file order. An op whose cue is gone is a warning on the status line (`No cue with cue_id …` or `No cue with start …`). That is the orphan case. It is separate from an ASS hash mismatch, which refuses the whole file.
 
-Right-click on **Merge next** appends `undo_merge` and cancels the latest merge still in the log. Right-click on **Delete** appends `undo_delete` for the latest delete. Each button has its own stack, so undoing a merge never removes a delete. A later edit on the surviving cue, including a delete of that cue, stays in effect: undoing the merge brings the absorbed cue back and leaves the survivor deleted until **Delete** is undone. Speaker decisions stay keyed by cue identity, so a restored cue shows the same speaker decision it had. An undo with an empty stack writes nothing and sets the status line to `No merge to undo.` or `No delete to undo.`
+Right-click on **Merge next** appends `undo_merge` and cancels the latest merge still in the log. Right-click on **Delete** appends `undo_delete` for the latest delete. Right-click on **Delete permanently** appends `undo_purge` for the latest purge. Each button has its own stack, so undoing a merge never removes a delete, and undoing a purge never removes a delete. A later edit on the surviving cue, including a delete of that cue, stays in effect: undoing the merge brings the absorbed cue back and leaves the survivor deleted until **Delete** is undone. Speaker decisions stay keyed by cue identity, so a restored cue shows the same speaker decision it had. An undo with an empty stack writes nothing and sets the status line to `No merge to undo.`, `No delete to undo.`, or `No purge to undo.`
 
 ## Diarizer hints
 
@@ -336,7 +338,7 @@ The first open of a file plays with audio muted until a video output exists and 
 | Patch or decision write fails | Status shows the error. The ASS is not opened for write |
 | `ass_sha256` does not match the opened ASS | That file is not applied and is not appended. The status line names the file and both hashes |
 | Op names a missing `cue_id`, or a `start` shared by two cues and no `cue_id` | Status error. The op is not applied to a different cue |
-| `delete` then a later op on that identity, other than `note`, `delete_note`, or `undelete` | Status error. No second line is appended |
+| `delete` then a later op on that identity, other than `note`, `delete_note`, `undelete`, or `purge` | Status error. No second line is appended |
 
 ## HKT Loremaster
 

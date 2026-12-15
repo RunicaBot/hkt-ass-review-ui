@@ -45,7 +45,7 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
 
         MigrateLegacy(canonical, history);
         JsonlLog.Append(history, decision);
-        Rewrite(canonical, history, context);
+        Rewrite(showDirectory, canonical, history, context);
     }
 
     public void AppendNoteDeletion(string showDirectory, SpeakerDecision decision, ExportContext? context = null)
@@ -61,18 +61,96 @@ public sealed class SpeakerDecisionLog : ISpeakerDecisionLog
 
         MigrateLegacy(canonical, history);
         JsonlLog.Append(history, ReviewEditor.DeleteSpeakerNote(decision));
-        Rewrite(canonical, history, context);
+        Rewrite(showDirectory, canonical, history, context);
     }
 
-    private static void Rewrite(string canonical, string history, ExportContext context)
+    public void ReplaceCanonical(string showDirectory, IReadOnlyList<SpeakerDecision> latestInWriteOrder, ExportContext? context = null)
     {
-        var collapsed = Collapse(ReadHistory(history), context.CueOrder);
+        context ??= new ExportContext();
+        var canonical = Path.GetFullPath(Path.Combine(showDirectory, ShowPaths.SpeakerDecisions));
+        if (canonical.EndsWith(".ass", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Refusing to write an ASS file.");
+        }
+
+        var directory = Path.GetDirectoryName(canonical);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var kept = WithoutPurged(latestInWriteOrder, showDirectory);
+        JsonlLog.ReplaceRaw(canonical, CanonicalLines(kept, context));
+    }
+
+    private static void Rewrite(string showDirectory, string canonical, string history, ExportContext context)
+    {
+        var collapsed = WithoutPurged(Collapse(ReadHistory(history), context.CueOrder), showDirectory);
         var lines = new List<string>
         {
             JsonSerializer.Serialize(context.Header(), ReviewJson.Options),
         };
         lines.AddRange(collapsed.Select(item => JsonSerializer.Serialize(item, ReviewJson.Options)));
         JsonlLog.ReplaceRaw(canonical, lines);
+    }
+
+    private static List<SpeakerDecision> WithoutPurged(IReadOnlyList<SpeakerDecision> decisions, string showDirectory)
+    {
+        var purges = ActivePurges(showDirectory);
+        if (purges.Count == 0)
+        {
+            return decisions as List<SpeakerDecision> ?? decisions.ToList();
+        }
+
+        var kept = new List<SpeakerDecision>(decisions.Count);
+        foreach (var decision in decisions)
+        {
+            if (!IsPurged(decision, purges))
+            {
+                kept.Add(decision);
+            }
+        }
+
+        return kept;
+    }
+
+    private static bool IsPurged(SpeakerDecision decision, IReadOnlyList<PatchOp> purges)
+    {
+        if (decision.Parts is { Count: > 0 } parts)
+        {
+            return parts.All(part => purges.Any(purge =>
+                !string.IsNullOrEmpty(part.CueId) && part.CueId == purge.CueId));
+        }
+
+        foreach (var purge in purges)
+        {
+            if (PatchCollapse.SameCue(purge, new PatchOp { Op = PatchOpKind.Purge, Start = decision.CueStart, CueId = decision.CueId }))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<PatchOp> ActivePurges(string showDirectory)
+    {
+        var history = Path.Combine(showDirectory, ShowPaths.SubtitleHistory);
+        if (!File.Exists(history) || new FileInfo(history).Length == 0)
+        {
+            return [];
+        }
+
+        var purges = new List<PatchOp>();
+        foreach (var op in PatchCollapse.Latest(JsonlLog.Read<PatchOp>(history)))
+        {
+            if (op.Op == PatchOpKind.Purge)
+            {
+                purges.Add(op);
+            }
+        }
+
+        return purges;
     }
 
     internal static SpeakerDecision Normalize(SpeakerDecision decision)
