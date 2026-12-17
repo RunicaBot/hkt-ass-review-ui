@@ -492,6 +492,8 @@ public sealed class MainWindowViewModel : Observable
 
             if (!Set(ref _selected, value))
             {
+                // The row object did not change, but its deleted flag may have.
+                Raise(nameof(DeleteButtonText));
                 return;
             }
 
@@ -1984,6 +1986,7 @@ public sealed class MainWindowViewModel : Observable
 
         Raise(nameof(CanPurge));
         Raise(nameof(ShowPurgeButton));
+        Raise(nameof(DeleteButtonText));
         PurgeCommand.RaiseCanExecuteChanged();
     }
 
@@ -2256,6 +2259,7 @@ public sealed class MainWindowViewModel : Observable
             ScheduleCanonical();
         }
 
+        Raise(nameof(DeleteButtonText));
         return fold.Warnings;
     }
 
@@ -2358,6 +2362,7 @@ public sealed class MainWindowViewModel : Observable
         SyncVisible();
         Follow(row, focus: true, scroll: true);
         RefreshDetail();
+        Raise(nameof(DeleteButtonText));
         return warnings;
     }
 
@@ -2465,6 +2470,7 @@ public sealed class MainWindowViewModel : Observable
         }
 
         RefreshDetail();
+        Raise(nameof(DeleteButtonText));
         return warnings;
     }
 
@@ -3088,6 +3094,7 @@ public sealed class MainWindowViewModel : Observable
 
         Settle(op, keep ?? anchor);
         RefreshDetail();
+        Raise(nameof(DeleteButtonText));
         return edit.Warnings;
     }
 
@@ -3186,6 +3193,10 @@ public sealed class MainWindowViewModel : Observable
         {
             Selected = row;
         }
+        else
+        {
+            Raise(nameof(DeleteButtonText));
+        }
 
         RowFollowed?.Invoke(this, new RowFollow(row, focus, scroll));
     }
@@ -3256,13 +3267,13 @@ public sealed class MainWindowViewModel : Observable
 
     private void RestoreSelection(CueRow? keep)
     {
-        if (ReferenceEquals(_selected, keep))
+        if (!ReferenceEquals(_selected, keep))
         {
-            return;
+            _selected = keep;
+            Raise(nameof(Selected));
         }
 
-        _selected = keep;
-        Raise(nameof(Selected));
+        Raise(nameof(DeleteButtonText));
     }
 
     private ExportContext CurrentExport()

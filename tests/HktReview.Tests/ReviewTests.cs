@@ -2640,6 +2640,92 @@ public class ReviewTests
     }
 
     [Fact]
+    public void DeleteButtonLabelTracksUndeleteDeleteAndUndo()
+    {
+        var queue = new ReviewWriteQueue();
+        try
+        {
+            var (view, _) = OpenView(deferWrites: true, writes: queue);
+            var labels = new List<string>();
+            view.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainWindowViewModel.DeleteButtonText))
+                {
+                    labels.Add(view.DeleteButtonText);
+                }
+            };
+
+            var first = view.Rows[0];
+            var second = view.Rows[1];
+            view.Selected = first;
+            labels.Clear();
+            view.Selected = first;
+            Assert.Equal("Delete", view.DeleteButtonText);
+            Assert.Equal("Delete", labels[^1]);
+
+            labels.Clear();
+            view.DeleteCommand.Execute(null);
+            Assert.Equal("Delete", view.DeleteButtonText);
+            Assert.Equal("Delete", labels[^1]);
+
+            labels.Clear();
+            view.SetQueue(CueQueueMode.Deleted);
+            var deleted = Assert.Single(view.VisibleRows);
+            Assert.Same(deleted, view.Selected);
+            Assert.Equal("Undelete", view.DeleteButtonText);
+            Assert.Equal("Undelete", labels[^1]);
+
+            labels.Clear();
+            view.DeleteCommand.Execute(null);
+            Assert.Equal(CueQueueMode.All, view.QueueMode);
+            Assert.Same(deleted, view.Selected);
+            Assert.False(view.Selected.Cue.Deleted);
+            Assert.Equal("Delete", view.DeleteButtonText);
+            Assert.Equal("Delete", labels[^1]);
+
+            view.Selected = second;
+            view.DeleteCommand.Execute(null);
+            labels.Clear();
+            view.UndoDelete();
+            Assert.Equal(CueQueueMode.All, view.QueueMode);
+            Assert.False(view.Selected!.Cue.Deleted);
+            Assert.Equal("Delete", view.DeleteButtonText);
+            Assert.Equal("Delete", labels[^1]);
+
+            view.Selected = deleted;
+            view.DeleteCommand.Execute(null);
+            view.Selected = second;
+            view.DeleteCommand.Execute(null);
+            view.SetQueue(CueQueueMode.Deleted);
+            Assert.Equal(2, view.VisibleRows.Count);
+            Assert.Equal("Undelete", view.DeleteButtonText);
+            labels.Clear();
+            view.UndoDelete();
+            Assert.False(view.Selected!.Cue.Deleted);
+            Assert.Equal("Delete", view.DeleteButtonText);
+            Assert.Equal("Delete", labels[^1]);
+
+            if (view.QueueMode != CueQueueMode.Deleted)
+            {
+                view.SetQueue(CueQueueMode.Deleted);
+            }
+
+            view.Selected = view.VisibleRows[0];
+            view.PurgeCommand.Execute(null);
+            labels.Clear();
+            view.UndoPurge();
+            Assert.Equal(CueQueueMode.Deleted, view.QueueMode);
+            Assert.True(view.Selected!.Cue.Deleted);
+            Assert.Equal("Undelete", view.DeleteButtonText);
+            Assert.Equal("Undelete", labels[^1]);
+        }
+        finally
+        {
+            queue.ReleaseWrites();
+        }
+    }
+
+    [Fact]
     public void DeletedViewEditsNotesAndUndeleteRestoresTheLine()
     {
         var queue = new ReviewWriteQueue();
