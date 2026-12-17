@@ -2820,6 +2820,41 @@ public class ReviewTests
     }
 
     [Fact]
+    public void PurgeButtonIsShownOnlyWhileDeletedLinesIsActive()
+    {
+        var axaml = File.ReadAllText(Path.Combine(RepoRoot(), "src", "HktReview.App", "MainWindow.axaml"));
+        var purgeAt = axaml.IndexOf("Content=\"Delete permanently\"", StringComparison.Ordinal);
+        var insertAt = axaml.IndexOf("Content=\"Insert note\"", StringComparison.Ordinal);
+        Assert.True(purgeAt > insertAt);
+        Assert.Contains("IsVisible=\"{Binding ShowPurgeButton}\"", axaml);
+
+        var (view, _) = OpenView();
+        Assert.Equal(CueQueueMode.All, view.QueueMode);
+        Assert.False(view.ShowPurgeButton);
+        foreach (var mode in new[]
+        {
+            CueQueueMode.All,
+            CueQueueMode.High,
+            CueQueueMode.Medium,
+            CueQueueMode.Unsure,
+            CueQueueMode.SpotCheck,
+        })
+        {
+            view.SetQueue(mode);
+            Assert.False(view.ShowPurgeButton);
+            Assert.False(view.CanPurge);
+        }
+
+        view.SetQueue(CueQueueMode.Deleted);
+        Assert.True(view.ShowPurgeButton);
+        Assert.False(view.CanPurge);
+        Assert.False(view.PurgeCommand.CanExecute(null));
+
+        view.SetQueue(CueQueueMode.High);
+        Assert.False(view.ShowPurgeButton);
+    }
+
+    [Fact]
     public void DeletedViewPurgesTheSelectedLineAndRightClickRestoresIt()
     {
         var queue = new ReviewWriteQueue();
@@ -2830,6 +2865,7 @@ public class ReviewTests
             var baseline = view.Rows.Count;
             var kept = view.Rows[2];
             view.Selected = view.Rows[0];
+            Assert.False(view.ShowPurgeButton);
             Assert.False(view.CanPurge);
             Assert.False(view.PurgeCommand.CanExecute(null));
 
@@ -2859,6 +2895,7 @@ public class ReviewTests
 
             view.SetQueue(CueQueueMode.Deleted);
             Assert.Equal(3, view.VisibleRows.Count);
+            Assert.True(view.ShowPurgeButton);
             Assert.True(view.CanPurge);
             Assert.True(view.PurgeCommand.CanExecute(null));
             view.Selected = view.VisibleRows.Single(row => row.Cue.CueId == original.CueId);
@@ -2964,9 +3001,11 @@ public class ReviewTests
             Assert.Equal(3, view.VisibleRows.Count);
 
             view.SetQueue(CueQueueMode.All);
+            Assert.False(view.ShowPurgeButton);
             Assert.False(view.CanPurge);
             view.SetQueue(CueQueueMode.Deleted);
             view.Selected = null;
+            Assert.True(view.ShowPurgeButton);
             Assert.False(view.CanPurge);
             Assert.False(view.PurgeCommand.CanExecute(null));
             view.Selected = view.VisibleRows[0];

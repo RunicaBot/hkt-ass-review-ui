@@ -285,6 +285,9 @@ public sealed class MainWindowViewModel : Observable
     /// <summary>True only in Deleted lines while a deleted line is selected.</summary>
     public bool CanPurge => _queueMode == CueQueueMode.Deleted && Selected?.Cue.Deleted == true;
 
+    /// <summary>The permanent-delete button is on screen only in the Deleted lines filter.</summary>
+    public bool ShowPurgeButton => _queueMode == CueQueueMode.Deleted;
+
     public CueQueueMode QueueMode => _queueMode;
 
     public string QueueLabel => _queueMode switch
@@ -1980,6 +1983,7 @@ public sealed class MainWindowViewModel : Observable
         }
 
         Raise(nameof(CanPurge));
+        Raise(nameof(ShowPurgeButton));
         PurgeCommand.RaiseCanExecuteChanged();
     }
 
@@ -2185,6 +2189,7 @@ public sealed class MainWindowViewModel : Observable
         {
             _queueMode = CueQueueMode.All;
             Raise(nameof(QueueMode));
+            Raise(nameof(ShowPurgeButton));
         }
 
         var fold = CueFold.Apply(_assCues, LiveOps());
@@ -2347,6 +2352,7 @@ public sealed class MainWindowViewModel : Observable
         {
             _queueMode = CueQueueMode.All;
             Raise(nameof(QueueMode));
+            Raise(nameof(ShowPurgeButton));
         }
 
         SyncVisible();
@@ -2448,6 +2454,7 @@ public sealed class MainWindowViewModel : Observable
         {
             _queueMode = CueQueueMode.Deleted;
             Raise(nameof(QueueMode));
+            Raise(nameof(ShowPurgeButton));
         }
 
         SyncVisible();
