@@ -8,13 +8,14 @@ namespace HktReview.Domain;
 public static class PatchCollapse
 {
     /// <summary>
-    /// Drops each <c>undo_merge</c> or <c>undo_delete</c> together with the latest
-    /// merge or delete that was still active. The two stacks never cross.
+    /// Drops each <c>undo_merge</c>, <c>undo_delete</c>, or <c>undo_purge</c> together
+    /// with the latest merge, delete, or purge that was still active. The stacks never cross.
     /// </summary>
     public static IReadOnlyList<PatchOp> WithoutUndone(IReadOnlyList<PatchOp> ops)
     {
         var merge = new Stack<int>();
         var delete = new Stack<int>();
+        var purge = new Stack<int>();
         var dropped = new HashSet<int>();
         for (var index = 0; index < ops.Count; index++)
         {
@@ -25,6 +26,9 @@ public static class PatchCollapse
                     break;
                 case PatchOpKind.Delete:
                     delete.Push(index);
+                    break;
+                case PatchOpKind.Purge:
+                    purge.Push(index);
                     break;
                 case PatchOpKind.UndoMerge:
                     dropped.Add(index);
@@ -39,6 +43,22 @@ public static class PatchCollapse
                     if (delete.Count > 0)
                     {
                         dropped.Add(delete.Pop());
+                    }
+
+                    break;
+                case PatchOpKind.UndoPurge:
+                    dropped.Add(index);
+                    if (purge.Count > 0)
+                    {
+                        dropped.Add(purge.Pop());
+                    }
+
+                    break;
+                case PatchOpKind.Undelete:
+                    dropped.Add(index);
+                    if (TakeMatching(ops, delete, ops[index]) is int matched)
+                    {
+                        dropped.Add(matched);
                     }
 
                     break;
@@ -60,6 +80,45 @@ public static class PatchCollapse
         }
 
         return kept;
+    }
+
+    /// <summary>
+    /// Pops the newest delete that names the same cue as <paramref name="undo"/>.
+    /// Newer deletes of other cues stay on the stack.
+    /// </summary>
+    public static int? TakeMatching(IReadOnlyList<PatchOp> ops, Stack<int> stack, PatchOp undo)
+    {
+        var held = new Stack<int>();
+        int? found = null;
+        while (stack.Count > 0)
+        {
+            var index = stack.Pop();
+            if (SameCue(ops[index], undo))
+            {
+                found = index;
+                break;
+            }
+
+            held.Push(index);
+        }
+
+        while (held.Count > 0)
+        {
+            stack.Push(held.Pop());
+        }
+
+        return found;
+    }
+
+    public static bool SameCue(PatchOp delete, PatchOp undo)
+    {
+        if (!string.IsNullOrEmpty(undo.CueId) && !string.IsNullOrEmpty(delete.CueId))
+        {
+            return string.Equals(undo.CueId, delete.CueId, StringComparison.Ordinal);
+        }
+
+        return string.Equals(delete.Start, undo.Start, StringComparison.Ordinal)
+            || AssClock.SameInstant(delete.Start, undo.Start);
     }
 
     public static IReadOnlyList<PatchOp> Latest(IReadOnlyList<PatchOp> ops)
@@ -154,7 +213,7 @@ public static class PatchCollapse
                 continue;
             }
 
-            if (op.Op is PatchOpKind.Merge or PatchOpKind.Split or PatchOpKind.Insert or PatchOpKind.Delete)
+            if (op.Op is PatchOpKind.Merge or PatchOpKind.Split or PatchOpKind.Insert or PatchOpKind.Delete or PatchOpKind.Purge)
             {
                 continue;
             }
@@ -175,6 +234,65 @@ public static class PatchCollapse
             {
                 kept.Add(ops[index]);
             }
+        }
+
+        return kept;
+    }
+
+    /// <summary>
+    /// The subtitle file Subtitleist applies. Active purges are omitted.
+    /// A purged insert loses every op. A purged original cue keeps one <c>delete</c> and loses its notes.
+    /// </summary>
+    public static IReadOnlyList<PatchOp> Canonical(IReadOnlyList<PatchOp> ops)
+    {
+        var latest = Latest(ops);
+        var purges = new List<PatchOp>();
+        foreach (var op in latest)
+        {
+            if (op.Op == PatchOpKind.Purge)
+            {
+                purges.Add(op);
+            }
+        }
+
+        if (purges.Count == 0)
+        {
+            return latest;
+        }
+
+        var kept = new List<PatchOp>(latest.Count);
+        foreach (var op in latest)
+        {
+            if (op.Op == PatchOpKind.Purge)
+            {
+                continue;
+            }
+
+            PatchOp? purge = null;
+            foreach (var candidate in purges)
+            {
+                if (SameCue(candidate, op))
+                {
+                    purge = candidate;
+                    break;
+                }
+            }
+
+            if (purge is null)
+            {
+                kept.Add(op);
+                continue;
+            }
+
+            var inserted = purge.CueId?.StartsWith("insert:", StringComparison.Ordinal) == true
+                || op.CueId?.StartsWith("insert:", StringComparison.Ordinal) == true
+                || op.Op == PatchOpKind.Insert;
+            if (inserted || op.Op != PatchOpKind.Delete)
+            {
+                continue;
+            }
+
+            kept.Add(op);
         }
 
         return kept;

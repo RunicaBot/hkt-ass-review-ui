@@ -131,11 +131,11 @@ public sealed record ReviewCounts
     [JsonPropertyName("merge_events")]
     public int MergeEvents { get; init; }
 
-    /// <summary>Insert ops still in effect, including one that was later deleted and is now a delete row.</summary>
+    /// <summary>Insert ops still in effect, including one that was later deleted and is now a delete row. A purged insert is not counted.</summary>
     [JsonPropertyName("insert_events")]
     public int InsertEvents { get; init; }
 
-    /// <summary>Delete ops still in effect.</summary>
+    /// <summary>Delete ops still in effect. A purged line is not counted.</summary>
     [JsonPropertyName("delete_events")]
     public int DeleteEvents { get; init; }
 }
@@ -179,6 +179,7 @@ public static class ReviewLineExport
     {
         var walk = Walk(input.Source, input.Ops);
         var checks = SpeakerCheck.Build(input.Ops, input.Decisions);
+        var deleted = CueFold.Apply(input.Source, input.Ops).DeletedCues;
         var rows = new List<ReviewLine>(input.Cues.Count + 4);
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
         var speechTotal = 0;
@@ -213,7 +214,12 @@ public static class ReviewLineExport
         foreach (var slot in walk.Slots.Where(slot => slot.Removed && slot.Op == "delete" && !liveIds.Contains(slot.CueId))
                      .OrderBy(slot => slot.SourceIndex))
         {
-            rows.Add(Line(input, checks, cue: null, slot, ""));
+            var gone = MatchDeleted(deleted, slot);
+            var row = Line(input, checks, cue: null, slot, "");
+            var decision = gone is null
+                ? SpeakerDecisions.ForCue(input.Decisions, slot.Identity)
+                : DecisionFor(input.Decisions, gone, slot);
+            rows.Add(row with { Note = Note(gone, decision) });
         }
 
         var members = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -390,6 +396,27 @@ public static class ReviewLineExport
         }
 
         return SpeakerDecisions.SoloFor(decision, cue) ? 1 : 0;
+    }
+
+    private static EffectiveCue? MatchDeleted(IReadOnlyList<EffectiveCue> deleted, Slot slot)
+    {
+        if (slot.CueId.Length > 0)
+        {
+            var byId = deleted.LastOrDefault(cue => cue.CueId == slot.CueId);
+            if (byId is not null)
+            {
+                return byId;
+            }
+        }
+
+        var exact = deleted.Where(cue => cue.Identity == slot.Identity).ToList();
+        if (exact.Count == 1)
+        {
+            return exact[0];
+        }
+
+        var same = deleted.Where(cue => AssClock.SameInstant(cue.Identity, slot.Identity)).ToList();
+        return same.Count == 1 ? same[0] : null;
     }
 
     private static SpeakerDecision? DecisionFor(
@@ -588,7 +615,17 @@ public static class ReviewLineExport
         var inserts = 0;
         var deletes = 0;
         var nextInsert = source.Count;
-        foreach (var op in PatchCollapse.WithoutUndone(ops))
+        var active = PatchCollapse.WithoutUndone(ops);
+        HashSet<string> purgedIds = [with(StringComparer.Ordinal)];
+        foreach (var op in active)
+        {
+            if (op.Op == PatchOpKind.Purge && !string.IsNullOrEmpty(op.CueId))
+            {
+                purgedIds.Add(op.CueId);
+            }
+        }
+
+        foreach (var op in active)
         {
             switch (op.Op)
             {
@@ -596,11 +633,20 @@ public static class ReviewLineExport
                     if (Find(slots, op) is { } deleted)
                     {
                         deleted.Removed = true;
-                        deleted.Op = "delete";
                         deleted.Touched = true;
-                        deletes++;
+                        if (purgedIds.Contains(deleted.CueId))
+                        {
+                            deleted.Op = "purged";
+                        }
+                        else
+                        {
+                            deleted.Op = "delete";
+                            deletes++;
+                        }
                     }
 
+                    break;
+                case PatchOpKind.Purge:
                     break;
                 case PatchOpKind.Merge:
                     if (Find(slots, op) is { } survivor)
@@ -657,6 +703,11 @@ public static class ReviewLineExport
                     if (!string.IsNullOrWhiteSpace(op.NewEnd) && !string.IsNullOrWhiteSpace(op.Text))
                     {
                         var id = string.IsNullOrEmpty(op.CueId) ? "insert:" + op.Start : op.CueId;
+                        if (purgedIds.Contains(id))
+                        {
+                            break;
+                        }
+
                         slots.Add(new Slot
                         {
                             CueId = id,

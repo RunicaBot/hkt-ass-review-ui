@@ -121,6 +121,21 @@ public enum PatchOpKind
 
     [JsonStringEnumMemberName("undo_delete")]
     UndoDelete,
+
+    /// <summary>Restores one deleted cue, matched by cue id or start. Unlike <see cref="UndoDelete"/>, it does not pop the latest delete.</summary>
+    [JsonStringEnumMemberName("undelete")]
+    Undelete,
+
+    /// <summary>
+    /// Drops a deleted cue from the review. History keeps the op.
+    /// The canonical file drops an insert entirely and keeps a bare <c>delete</c> for an original cue.
+    /// </summary>
+    [JsonStringEnumMemberName("purge")]
+    Purge,
+
+    /// <summary>Cancels the latest <see cref="Purge"/> still in the log. The cue comes back deleted.</summary>
+    [JsonStringEnumMemberName("undo_purge")]
+    UndoPurge,
 }
 
 /// <summary>

@@ -71,6 +71,7 @@
         <Button Content="Medium" Command="{Binding ShowMediumCommand}" />
         <Button Content="Unsure hints" Command="{Binding ShowUnsureCommand}" />
         <Button Content="Spot-check" Command="{Binding ShowSpotCheckCommand}" />
+        <Button Content="Deleted lines" Command="{Binding ShowDeletedCommand}" />
         <CheckBox Content="Follow playback" IsChecked="{Binding FollowPlayback}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <TextBlock Text="{Binding QueueLabel}" VerticalAlignment="Center" Margin="8,0,0,0" />
         <CheckBox Content="Overlap review" IsVisible="{Binding HasOverlaps}" IsChecked="{Binding OverlapsOpen}" VerticalAlignment="Center" Margin="12,0,0,0" />
@@ -255,9 +256,10 @@
         <Button x:Name="NudgeEndForwardCoarse" Content="End +0.10 (R)" IsEnabled="{Binding HasSelection}" Margin="0,0,6,6" />
         <Button Content="Split at playhead" Command="{Binding SplitCommand}" Margin="0,0,6,6" />
         <Button Content="Merge next" Command="{Binding MergeCommand}" Margin="0,0,6,6" PointerPressed="OnMergePointerPressed" ToolTip.Tip="Left-click merges with the next cue. Right-click undoes the latest merge." />
-        <Button Content="Delete" Command="{Binding DeleteCommand}" Margin="0,0,6,6" PointerPressed="OnDeletePointerPressed" ToolTip.Tip="Left-click deletes the selected cue. Right-click undoes the latest delete." />
+        <Button Content="{Binding DeleteButtonText}" Command="{Binding DeleteCommand}" Margin="0,0,6,6" PointerPressed="OnDeletePointerPressed" ToolTip.Tip="Left-click deletes the selected cue. On a deleted line it restores that line. Right-click undoes the latest delete." />
         <Button Content="Insert" Command="{Binding InsertCommand}" Margin="0,0,6,6" />
         <Button Content="Insert note" Command="{Binding InsertNoteCommand}" Margin="0,0,6,6" />
+        <Button Content="Delete permanently" Command="{Binding PurgeCommand}" IsVisible="{Binding ShowPurgeButton}" Margin="0,0,6,6" PointerPressed="OnPurgePointerPressed" ToolTip.Tip="Left-click removes the selected deleted line from the review. Right-click brings back the last line removed this way." />
       </WrapPanel>
       <Grid ColumnDefinitions="*,*" Margin="0,0,0,6">
         <StackPanel Grid.Column="0" Margin="0,0,8,0">

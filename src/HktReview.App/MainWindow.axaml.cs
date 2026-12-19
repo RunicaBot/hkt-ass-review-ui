@@ -314,6 +314,9 @@ public partial class MainWindow : Window
     private void OnDeletePointerPressed(object? sender, PointerPressedEventArgs e) =>
         UndoOnRightClick(sender, e, _viewModel.UndoDelete);
 
+    private void OnPurgePointerPressed(object? sender, PointerPressedEventArgs e) =>
+        UndoOnRightClick(sender, e, _viewModel.UndoPurge);
+
     private static void UndoOnRightClick(object? sender, PointerPressedEventArgs e, Action undo)
     {
         if (sender is not Button button || !e.GetCurrentPoint(button).Properties.IsRightButtonPressed)

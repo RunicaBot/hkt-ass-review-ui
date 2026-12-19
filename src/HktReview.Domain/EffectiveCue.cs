@@ -24,7 +24,8 @@ public sealed record EffectiveCue(
     bool Guest = false,
     string Notes = "",
     IReadOnlyList<string>? LineNoteList = null,
-    string SourceEnd = "")
+    string SourceEnd = "",
+    bool Deleted = false)
 {
     /// <summary>Line notes in order. A note is one string; the joined <see cref="Notes"/> uses newlines only as separators.</summary>
     public IReadOnlyList<string> LineNotes =>

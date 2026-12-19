@@ -23,7 +23,9 @@ A speech insert also writes a speaker decision. Its `cue_id` is the insert id (`
 
 Selecting a line, or editing only its text or time, does not draw the check. An original ASS line with no speaker decision and no split or insert stays unchecked. The app does not write `review_views.jsonl`. An older copy of that file is ignored.
 
-A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the list, so its row has `reviewed` 0 and is not a speech line or a non-speech line.
+A Style `Note` line cannot take a speaker decision, so it does not get a check. Those displayed lines are `non_speech_lines`. They stay in the TSV with `reviewed` 0 and are left out of `speech_lines_total`, so they are not part of the coverage percentage. A deleted cue is not on the live list, so its row has `reviewed` 0 and is not a speech line or a non-speech line. The cue list's **Deleted lines** filter shows only those lines. Notes added there are stored with the other notes and copied onto that delete row.
+
+**Delete permanently** is shown on the editor bar only while the Deleted lines filter is active, and it is enabled while a deleted line is selected. On the other filters the button is not in the bar. It sits after Insert note, so the other buttons stay where they are. It appends `purge` to `review_decisions.history.jsonl`. The line leaves the Deleted lines view. It is not a TSV row, and it is left out of `counts.deletes`, `delete_events`, `inserts`, `insert_events`, and `lines_total`. A purged insert is removed from the canonical subtitle file and from `speaker_decisions.jsonl`, as if the insert never happened. A purged original ASS cue keeps one `delete` in the canonical subtitle file, with no notes and no speaker decision, so Subtitleist still drops the line and the review has no delete row. Both history files keep every line. Right-click **Delete permanently** appends `undo_purge` and brings back the last purged line, still deleted, with its notes and speaker decision. Repeated right-clicks walk back in that order.
 
 `coverage_mode` is `full` when every displayed speech line has a check, and `partial` otherwise. With no speech lines it is `full` and `coverage_pct` is 100.
 
@@ -47,7 +49,7 @@ UTF-8 JSON object.
 | `non_speech_lines` | Displayed notes and other non-speech lines. Not part of the coverage figures |
 | `review_number` | The N in the zip name |
 | `zip_name` | The zip file name, without a directory |
-| `counts.lines_total` | TSV data rows, including notes and deletes |
+| `counts.lines_total` | TSV data rows, including notes and deletes. A purged line is not a row |
 | `counts.lines_reviewed` | TSV rows with `reviewed` 1 |
 | `counts.lines_untouched` | TSV rows that still have a `final_idx` and `reviewed` 0. Deletes are not included. `lines_reviewed + lines_untouched + deletes` equals `lines_total` |
 | `counts.speaker_changes` | TSV rows with `speaker_changed` 1 |
@@ -56,8 +58,8 @@ UTF-8 JSON object.
 | `counts.splits` / `merges` / `inserts` / `deletes` | TSV rows with that `op` |
 | `counts.split_events` | Split ops still in effect after undos. One event is two `splits` rows |
 | `counts.merge_events` | Merge ops still in effect. Each leaves one survivor row, so this matches `merges`. The absorbed cue is not a row |
-| `counts.insert_events` | Insert ops still in effect, including an insert that was later deleted. `inserts` counts only rows whose `op` is still `insert` |
-| `counts.delete_events` | Delete ops still in effect. This matches `deletes` |
+| `counts.insert_events` | Insert ops still in effect, including an insert that was later deleted. `inserts` counts only rows whose `op` is still `insert`. A purged insert is not counted |
+| `counts.delete_events` | Delete ops still in effect. This matches `deletes`. A purged line is not counted |
 | `per_member_final_line_counts` | `{speaker: count}` over rows that still have a `final_idx`. Deletes are not counted |
 
 ## review/review_lines.tsv
@@ -84,6 +86,6 @@ Times are `H:MM:SS.cc` (hours without a leading zero, two-digit minutes, seconds
 | `line_speaker` | Overlap review "line belongs to", or empty |
 | `cut_off_speaker` | Overlap review "started but cut off", or empty |
 | `stacked_voices` | The overlap review's `stack_sub` (`yes` / `no`) when that review matched this row. There is no separate voice list, so this column is that flag. Empty when the row has no overlap review |
-| `note` | Line notes and the speaker note, joined with ` \| `. A guest line is prefixed with `guest: ` and the bare name. Tabs, CR, LF, and backslashes are escaped as `\t`, `\r`, `\n`, and `\\` |
+| `note` | Line notes and the speaker note, joined with ` \| `. A guest line is prefixed with `guest: ` and the bare name. A delete row uses the same join for the notes that belonged to that cue, including a deleted insert (`cue_id` `insert:…`). Tabs, CR, LF, and backslashes are escaped as `\t`, `\r`, `\n`, and `\\` |
 
 An overlap review matches a row when the cue start and end are the same instant, when a change time falls inside the displayed span (the later piece owns a time that sits on a split), or when the overlap starts at this row's start. A delete row matches on its original ASS span.

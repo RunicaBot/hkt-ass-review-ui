@@ -11,6 +11,7 @@ public sealed class CollapsedLog
     private readonly HashSet<int> _undone = [];
     private readonly Stack<int> _merges = new();
     private readonly Stack<int> _deletes = new();
+    private readonly Stack<int> _purges = new();
 
     public static CollapsedLog From(IReadOnlyList<PatchOp> ops)
     {
@@ -35,6 +36,9 @@ public sealed class CollapsedLog
             case PatchOpKind.Delete:
                 _deletes.Push(index);
                 break;
+            case PatchOpKind.Purge:
+                _purges.Push(index);
+                break;
             case PatchOpKind.UndoMerge:
                 if (_merges.Count > 0)
                 {
@@ -49,12 +53,31 @@ public sealed class CollapsedLog
                 }
 
                 break;
+            case PatchOpKind.UndoPurge:
+                if (_purges.Count > 0)
+                {
+                    _undone.Add(_purges.Pop());
+                }
+
+                break;
+            case PatchOpKind.Undelete:
+                if (PatchCollapse.TakeMatching(_ops, _deletes, op) is int matched)
+                {
+                    _undone.Add(matched);
+                }
+
+                break;
         }
     }
 
     public PatchOp? Last(PatchOpKind kind)
     {
-        var stack = kind == PatchOpKind.Merge ? _merges : _deletes;
+        var stack = kind switch
+        {
+            PatchOpKind.Merge => _merges,
+            PatchOpKind.Purge => _purges,
+            _ => _deletes,
+        };
         while (stack.Count > 0)
         {
             var index = stack.Peek();

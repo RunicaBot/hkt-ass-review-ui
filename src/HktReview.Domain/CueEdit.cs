@@ -12,10 +12,13 @@ public static class CueEdit
         var warnings = new List<string>();
         var removed = new List<string>();
         var upserts = new List<EffectiveCue>();
+        var archived = new List<EffectiveCue>();
         switch (op.Op)
         {
             case PatchOpKind.UndoMerge:
             case PatchOpKind.UndoDelete:
+            case PatchOpKind.Purge:
+            case PatchOpKind.UndoPurge:
                 return new CueEditResult(warnings, removed, upserts, Refold: true);
             case PatchOpKind.Retime:
             case PatchOpKind.SetText:
@@ -25,7 +28,7 @@ public static class CueEdit
                 Touch(cues, spent, op, warnings, upserts);
                 break;
             case PatchOpKind.Delete:
-                Remove(cues, spent, op, warnings, removed);
+                Remove(cues, spent, op, warnings, removed, archived);
                 break;
             case PatchOpKind.Merge:
                 Merge(cues, spent, op, warnings, removed, upserts);
@@ -38,7 +41,182 @@ public static class CueEdit
                 break;
         }
 
-        return new CueEditResult(warnings, removed, upserts, Refold: false);
+        return new CueEditResult(warnings, removed, upserts, Refold: false, archived);
+    }
+
+    /// <summary>
+    /// Applies a line-note op to a deleted cue. Returns false when this op is not for one of them.
+    /// </summary>
+    public static bool TryApplyToDeleted(
+        List<EffectiveCue> deleted,
+        PatchOp op,
+        out EffectiveCue updated,
+        List<string> warnings)
+    {
+        updated = null!;
+        var index = FindDeleted(deleted, op);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var cue = deleted[index];
+        if (op.Op == PatchOpKind.Note)
+        {
+            cue = AppendNote(cue, op.Comment);
+        }
+        else if (op.Op == PatchOpKind.DeleteNote)
+        {
+            cue = RemoveNote(cue, op, warnings);
+        }
+        else
+        {
+            return false;
+        }
+
+        deleted[index] = cue;
+        updated = cue;
+        return true;
+    }
+
+    /// <summary>
+    /// Puts a deleted cue back into the live list and frees its identity.
+    /// </summary>
+    public static bool TryRestore(
+        List<EffectiveCue> live,
+        List<EffectiveCue> deleted,
+        HashSet<string> spent,
+        PatchOp op,
+        out EffectiveCue restored,
+        List<string> warnings)
+    {
+        restored = null!;
+        var index = FindDeleted(deleted, op);
+        if (index < 0)
+        {
+            warnings.Add(string.IsNullOrEmpty(op.CueId)
+                ? $"No deleted cue with start {op.Start}."
+                : $"No deleted cue with cue_id {op.CueId}.");
+            return false;
+        }
+
+        var cue = deleted[index] with { Deleted = false };
+        deleted.RemoveAt(index);
+        Forget(spent, cue.Identity);
+        var target = 0;
+        while (target < live.Count && Compare(live[target], cue) <= 0)
+        {
+            target++;
+        }
+
+        live.Insert(target, cue);
+        restored = cue;
+        return true;
+    }
+
+    /// <summary>
+    /// Takes a deleted cue out of the review list. An insert's identity becomes free.
+    /// An original cue stays spent so the subtitle delete still holds.
+    /// </summary>
+    public static bool TryPurge(
+        List<EffectiveCue> deleted,
+        HashSet<string> spent,
+        PatchOp op,
+        out EffectiveCue purged,
+        List<string> warnings)
+    {
+        purged = null!;
+        var index = FindDeleted(deleted, op);
+        if (index < 0)
+        {
+            warnings.Add(string.IsNullOrEmpty(op.CueId)
+                ? $"No deleted cue with start {op.Start}."
+                : $"No deleted cue with cue_id {op.CueId}.");
+            return false;
+        }
+
+        purged = deleted[index];
+        deleted.RemoveAt(index);
+        if (purged.CueId.StartsWith("insert:", StringComparison.Ordinal))
+        {
+            Forget(spent, purged.Identity);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Puts the newest purged cue back on the deleted list. An insert whose time is now taken stays purged.
+    /// </summary>
+    public static bool TryUndoPurge(
+        List<EffectiveCue> deleted,
+        List<EffectiveCue> purged,
+        HashSet<string> spent,
+        out EffectiveCue restored,
+        List<string> warnings)
+    {
+        restored = null!;
+        if (purged.Count == 0)
+        {
+            warnings.Add("No purged line.");
+            return false;
+        }
+
+        var cue = purged[^1];
+        if (cue.CueId.StartsWith("insert:", StringComparison.Ordinal) && IsSpent(spent, cue.Identity))
+        {
+            warnings.Add($"Cannot restore the purged insert at {cue.Identity}; that time is in use.");
+            return false;
+        }
+
+        purged.RemoveAt(purged.Count - 1);
+        if (cue.CueId.StartsWith("insert:", StringComparison.Ordinal))
+        {
+            Remember(spent, cue.Identity);
+        }
+
+        var target = 0;
+        while (target < deleted.Count && Compare(deleted[target], cue) <= 0)
+        {
+            target++;
+        }
+
+        deleted.Insert(target, cue);
+        restored = cue;
+        return true;
+    }
+
+    public static int IndexOf(IReadOnlyList<EffectiveCue> cues, EffectiveCue cue)
+    {
+        for (var i = 0; i < cues.Count; i++)
+        {
+            if (cues[i].Identity == cue.Identity && cues[i].SubOrder == cue.SubOrder)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int FindDeleted(List<EffectiveCue> deleted, PatchOp op)
+    {
+        if (!string.IsNullOrEmpty(op.CueId))
+        {
+            var byId = deleted.FindIndex(cue => cue.CueId == op.CueId);
+            if (byId >= 0)
+            {
+                return byId;
+            }
+        }
+
+        var exact = deleted.FindIndex(cue => cue.Identity == op.Start);
+        if (exact >= 0)
+        {
+            return exact;
+        }
+
+        return deleted.FindIndex(cue => AssClock.SameInstant(cue.Identity, op.Start));
     }
 
     private static void Touch(
@@ -87,7 +265,8 @@ public static class CueEdit
         HashSet<string> spent,
         PatchOp op,
         List<string> warnings,
-        List<string> removed)
+        List<string> removed,
+        List<EffectiveCue> archived)
     {
         var index = Find(cues, spent, op, warnings);
         if (index < 0)
@@ -95,8 +274,10 @@ public static class CueEdit
             return;
         }
 
-        Remember(spent, cues[index].Identity);
-        removed.Add(cues[index].Identity);
+        var cue = cues[index] with { Deleted = true };
+        Remember(spent, cue.Identity);
+        removed.Add(cue.Identity);
+        archived.Add(cue);
         cues.RemoveAt(index);
     }
 
@@ -479,10 +660,23 @@ public static class CueEdit
             spent.Add(AssClock.Format(cs));
         }
     }
+
+    private static void Forget(HashSet<string> spent, string identity)
+    {
+        spent.Remove(identity);
+        if (AssClock.TryParse(identity, out var cs))
+        {
+            spent.Remove(AssClock.Format(cs));
+        }
+    }
 }
 
 public sealed record CueEditResult(
     IReadOnlyList<string> Warnings,
     IReadOnlyList<string> Removed,
     IReadOnlyList<EffectiveCue> Upserts,
-    bool Refold);
+    bool Refold,
+    IReadOnlyList<EffectiveCue>? Archived = null)
+{
+    public IReadOnlyList<EffectiveCue> ArchivedCues => Archived ?? [];
+}
