@@ -4331,6 +4331,37 @@ public class ReviewTests
     }
 
     [Fact]
+    public void MpvLaunchPausesPlaybackAndLeavesAPausedPlayerPaused()
+    {
+        var mpv = new RecordingMpv();
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 1.5, DurationSeconds = 12 };
+        var (view, _) = OpenView(clock, mpv: mpv);
+        Assert.True(clock.IsPlaying);
+
+        view.LoopInMpv(view.Rows[0]);
+        Assert.Single(mpv.Launches);
+        Assert.False(clock.IsPlaying);
+        Assert.Equal("Play", view.PlayLabel);
+
+        view.LoopInMpv(view.Rows[1]);
+        Assert.Equal(2, mpv.Launches.Count);
+        Assert.False(clock.IsPlaying);
+        Assert.Equal("Play", view.PlayLabel);
+
+        clock.IsPlaying = true;
+        mpv.Failure = new InvalidOperationException("mpv was not found");
+        view.LoopInMpv(view.Rows[0]);
+        Assert.True(clock.IsPlaying);
+        Assert.Equal("Could not start mpv. mpv was not found", view.Status);
+
+        mpv.Failure = null;
+        var collapsed = new CueRow(view.Rows[0].Cue with { DisplayStart = "0:00:02.00", DisplayEnd = "0:00:02.00" }, null);
+        view.LoopInMpv(collapsed);
+        Assert.True(clock.IsPlaying);
+        Assert.Equal("This line ends at or before it starts, so mpv was not opened.", view.Status);
+    }
+
+    [Fact]
     public void MpvLoopReportsMissingMediaInvalidRangeAndLaunchFailure()
     {
         var mpv = new RecordingMpv();

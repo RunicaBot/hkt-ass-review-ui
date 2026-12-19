@@ -879,6 +879,7 @@ public sealed class MainWindowViewModel : Observable
         try
         {
             _mpv.Start(MpvSlice.Arguments(_videoPath!, start, end));
+            PauseForMpv();
             Status = "Looping this line in mpv at 130% volume and 0.5× speed.";
         }
         catch (Exception ex)
@@ -987,6 +988,20 @@ public sealed class MainWindowViewModel : Observable
 
             ActiveRowChanged?.Invoke(this, active);
         }
+    }
+
+    /// <summary>Pauses the in-app player. A player that is already paused stays paused.</summary>
+    private void PauseForMpv()
+    {
+        if (!_clock.IsPlaying)
+        {
+            return;
+        }
+
+        PlayerTrace.Write("app", "pause");
+        _clock.Pause();
+        _isPlaying = _clock.IsPlaying;
+        Raise(nameof(PlayLabel));
     }
 
     public void TogglePlay()
