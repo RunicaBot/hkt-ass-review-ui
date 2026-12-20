@@ -4227,6 +4227,195 @@ public class ReviewTests
         return ops;
     }
 
+    [Fact]
+    public void MpvArgumentsUseInvariantTimesAndTheRequiredFlags()
+    {
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+            var path = "/tmp/show files/LOD 映像.mp4";
+            var args = MpvSlice.Arguments(path, 123.45, 130.5);
+
+            Assert.Equal(
+                [
+                    "--no-config",
+                    "--volume=130",
+                    "--speed=0.5",
+                    "--start=123.45",
+                    "--ab-loop-a=123.45",
+                    "--ab-loop-b=130.5",
+                    "--loop-file=inf",
+                    path,
+                ],
+                args);
+            Assert.DoesNotContain(args, arg => arg.StartsWith("--end", StringComparison.Ordinal));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public void MpvRejectsAnInvalidRangeAndAMissingMediaPath()
+    {
+        var media = Path.Combine(Path.GetTempPath(), "hkt-mpv-" + Guid.NewGuid().ToString("N") + ".mp4");
+        File.WriteAllBytes(media, [0]);
+        try
+        {
+            Assert.Equal(
+                "This line ends at or before it starts, so mpv was not opened.",
+                MpvSlice.Problem(media, 4, 4));
+            Assert.Equal(
+                "This line ends at or before it starts, so mpv was not opened.",
+                MpvSlice.Problem(media, 5, 4));
+        }
+        finally
+        {
+            File.Delete(media);
+        }
+        Assert.Equal("Open a video before looping a line in mpv.", MpvSlice.Problem(null, 1, 2));
+        Assert.Equal(
+            "The video file is missing. Open it again before looping a line in mpv.",
+            MpvSlice.Problem(Path.Combine(Path.GetTempPath(), "hkt-missing-" + Guid.NewGuid().ToString("N") + ".mp4"), 1, 2));
+    }
+
+    [Fact]
+    public void MpvLoopUsesTheRetimedDisplayedTimes()
+    {
+        var mpv = new RecordingMpv();
+        var (view, _) = OpenView(mpv: mpv);
+        view.Selected = view.Rows[3];
+        var originalStart = view.Rows[3].Cue.DisplayStartSeconds;
+        var originalEnd = view.Rows[3].Cue.DisplayEndSeconds;
+        view.NudgeStartBackCoarseCommand.Execute(null);
+        view.NudgeEndForwardFineCommand.Execute(null);
+
+        var row = view.Rows.Single(item => item.Cue.Identity == "0:00:08.00");
+        Assert.NotEqual(originalStart, row.Cue.DisplayStartSeconds);
+        Assert.NotEqual(originalEnd, row.Cue.DisplayEndSeconds);
+
+        view.Selected = view.Rows[0];
+        view.LoopInMpv(row);
+
+        var launched = Assert.Single(mpv.Launches);
+        Assert.Equal(MpvSlice.Arguments(Path.Combine(view.ShowDirectory!, "lod.mp4"), row.Cue.DisplayStartSeconds, row.Cue.DisplayEndSeconds), launched);
+        Assert.Contains("--start=" + MpvSlice.FormatSeconds(row.Cue.DisplayStartSeconds), launched);
+        Assert.Contains("--ab-loop-b=" + MpvSlice.FormatSeconds(row.Cue.DisplayEndSeconds), launched);
+        Assert.DoesNotContain("--start=" + MpvSlice.FormatSeconds(originalStart), launched);
+    }
+
+    [Fact]
+    public void MpvLoopUsesTheClickedRowAndADeletedLine()
+    {
+        var mpv = new RecordingMpv();
+        var (view, _) = OpenView(mpv: mpv);
+        var other = view.Rows[1];
+        view.Selected = view.Rows[0];
+        view.LoopInMpv(other);
+        Assert.Equal(
+            MpvSlice.Arguments(Path.Combine(view.ShowDirectory!, "lod.mp4"), other.Cue.DisplayStartSeconds, other.Cue.DisplayEndSeconds),
+            Assert.Single(mpv.Launches));
+
+        var identity = view.Rows[0].Cue.Identity;
+        view.Selected = view.Rows[0];
+        view.DeleteCommand.Execute(null);
+        view.SetQueue(CueQueueMode.Deleted);
+        var deleted = Assert.Single(view.VisibleRows, row => row.Cue.Identity == identity);
+        mpv.Launches.Clear();
+        view.LoopInMpv(deleted);
+        Assert.Equal(
+            MpvSlice.Arguments(Path.Combine(view.ShowDirectory!, "lod.mp4"), deleted.Cue.DisplayStartSeconds, deleted.Cue.DisplayEndSeconds),
+            Assert.Single(mpv.Launches));
+    }
+
+    [Fact]
+    public void MpvLaunchPausesPlaybackAndLeavesAPausedPlayerPaused()
+    {
+        var mpv = new RecordingMpv();
+        var clock = new FakeClock { IsPlaying = true, PositionSeconds = 1.5, DurationSeconds = 12 };
+        var (view, _) = OpenView(clock, mpv: mpv);
+        Assert.True(clock.IsPlaying);
+
+        view.LoopInMpv(view.Rows[0]);
+        Assert.Single(mpv.Launches);
+        Assert.False(clock.IsPlaying);
+        Assert.Equal("Play", view.PlayLabel);
+
+        view.LoopInMpv(view.Rows[1]);
+        Assert.Equal(2, mpv.Launches.Count);
+        Assert.False(clock.IsPlaying);
+        Assert.Equal("Play", view.PlayLabel);
+
+        clock.IsPlaying = true;
+        mpv.Failure = new InvalidOperationException("mpv was not found");
+        view.LoopInMpv(view.Rows[0]);
+        Assert.True(clock.IsPlaying);
+        Assert.Equal("Could not start mpv. mpv was not found", view.Status);
+
+        mpv.Failure = null;
+        var collapsed = new CueRow(view.Rows[0].Cue with { DisplayStart = "0:00:02.00", DisplayEnd = "0:00:02.00" }, null);
+        view.LoopInMpv(collapsed);
+        Assert.True(clock.IsPlaying);
+        Assert.Equal("This line ends at or before it starts, so mpv was not opened.", view.Status);
+    }
+
+    [Fact]
+    public void MpvLoopReportsMissingMediaInvalidRangeAndLaunchFailure()
+    {
+        var mpv = new RecordingMpv();
+        var directory = CopySample();
+        var bare = new MainWindowViewModel(
+            new FakeClock { PositionSeconds = 1.5, DurationSeconds = 12 },
+            new ShowManifestReader(),
+            new AssDialogueReader(),
+            new SubtitlePatchLog(),
+            new SpeakerHintSource(),
+            new SpeakerDecisionLog(),
+            new SessionStore(Path.Combine(directory, "session.json")),
+            mpv: mpv);
+        bare.OpenPack(directory);
+        bare.LoopInMpv(bare.Rows[0]);
+        Assert.Equal("Open a video before looping a line in mpv.", bare.Status);
+        Assert.Empty(mpv.Launches);
+
+        var (view, _) = OpenView(mpv: mpv);
+        var video = Path.Combine(view.ShowDirectory!, "lod.mp4");
+        File.Delete(video);
+        view.LoopInMpv(view.Rows[0]);
+        Assert.Equal("The video file is missing. Open it again before looping a line in mpv.", view.Status);
+        Assert.Empty(mpv.Launches);
+
+        File.WriteAllBytes(video, [0]);
+        var collapsed = new CueRow(view.Rows[0].Cue with { DisplayStart = "0:00:02.00", DisplayEnd = "0:00:02.00" }, null);
+        view.LoopInMpv(collapsed);
+        Assert.Equal("This line ends at or before it starts, so mpv was not opened.", view.Status);
+        Assert.Empty(mpv.Launches);
+
+        mpv.Failure = new InvalidOperationException("mpv was not found");
+        view.LoopInMpv(view.Rows[0]);
+        Assert.Equal("Could not start mpv. mpv was not found", view.Status);
+        Assert.Empty(mpv.Launches);
+    }
+
+    private sealed class RecordingMpv : IMpvLauncher
+    {
+        public List<IReadOnlyList<string>> Launches { get; } = [];
+
+        public Exception? Failure { get; set; }
+
+        public void Start(IReadOnlyList<string> arguments)
+        {
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
+            Launches.Add(arguments.ToArray());
+        }
+    }
+
     private static string Wire(PatchOp op) =>
         System.Text.RegularExpressions.Regex.Replace(
             JsonSerializer.Serialize(op, ReviewJson.Options),
@@ -4323,7 +4512,8 @@ public class ReviewTests
         TimeProvider? time = null,
         string? directory = null,
         bool deferWrites = false,
-        ReviewWriteQueue? writes = null)
+        ReviewWriteQueue? writes = null,
+        IMpvLauncher? mpv = null)
     {
         directory ??= CopySample();
         var media = clock ?? new FakeClock { PositionSeconds = 1.5, DurationSeconds = 12 };
@@ -4337,7 +4527,8 @@ public class ReviewTests
             new SessionStore(Path.Combine(directory, "session.json")),
             time,
             deferWrites,
-            writes);
+            writes,
+            mpv);
         view.OpenPack(directory);
         var video = Path.Combine(directory, "lod.mp4");
         File.WriteAllBytes(video, [0]);

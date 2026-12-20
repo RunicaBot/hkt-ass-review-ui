@@ -328,6 +328,17 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnMpvClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: CueRow row })
+        {
+            return;
+        }
+
+        _viewModel.LoopInMpv(row);
+        e.Handled = true;
+    }
+
     private void OnHintClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: CueRow row })

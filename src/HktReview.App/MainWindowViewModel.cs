@@ -21,6 +21,7 @@ public sealed class MainWindowViewModel : Observable
     private readonly OverlapReviewStore _overlapStore = new();
     private readonly bool _deferWrites;
     private readonly ReviewWriteQueue? _writes;
+    private readonly IMpvLauncher _mpv;
     private readonly SynchronizationContext? _ui;
     private readonly object _modelGate = new();
     private readonly Dictionary<string, SpeakerDecision> _decisionMap = new(StringComparer.Ordinal);
@@ -111,7 +112,8 @@ public sealed class MainWindowViewModel : Observable
         SessionStore sessions,
         TimeProvider? time = null,
         bool deferWrites = false,
-        ReviewWriteQueue? writes = null)
+        ReviewWriteQueue? writes = null,
+        IMpvLauncher? mpv = null)
     {
         _clock = clock;
         _manifests = manifests;
@@ -122,6 +124,7 @@ public sealed class MainWindowViewModel : Observable
         _sessions = sessions;
         _time = time ?? TimeProvider.System;
         _deferWrites = deferWrites;
+        _mpv = mpv ?? new ProcessMpvLauncher();
         if (deferWrites)
         {
             _ui = SynchronizationContext.Current;
@@ -858,6 +861,33 @@ public sealed class MainWindowViewModel : Observable
         LoadCues();
     }
 
+    /// <summary>
+    /// Opens this row's displayed slice in a separate mpv process.
+    /// The row is the one whose button was clicked, not whichever row is selected.
+    /// </summary>
+    public void LoopInMpv(CueRow row)
+    {
+        var start = row.Cue.DisplayStartSeconds;
+        var end = row.Cue.DisplayEndSeconds;
+        var problem = MpvSlice.Problem(_videoPath, start, end);
+        if (problem is not null)
+        {
+            Status = problem;
+            return;
+        }
+
+        try
+        {
+            _mpv.Start(MpvSlice.Arguments(_videoPath!, start, end));
+            PauseForMpv();
+            Status = "Looping this line in mpv at 130% volume and 0.5× speed.";
+        }
+        catch (Exception ex)
+        {
+            Status = "Could not start mpv. " + ex.Message;
+        }
+    }
+
     public void OpenVideo(string path)
     {
         if (!File.Exists(path))
@@ -958,6 +988,20 @@ public sealed class MainWindowViewModel : Observable
 
             ActiveRowChanged?.Invoke(this, active);
         }
+    }
+
+    /// <summary>Pauses the in-app player. A player that is already paused stays paused.</summary>
+    private void PauseForMpv()
+    {
+        if (!_clock.IsPlaying)
+        {
+            return;
+        }
+
+        PlayerTrace.Write("app", "pause");
+        _clock.Pause();
+        _isPlaying = _clock.IsPlaying;
+        Raise(nameof(PlayLabel));
     }
 
     public void TogglePlay()

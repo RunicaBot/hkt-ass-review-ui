@@ -232,6 +232,19 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="" Width="64">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <Button Content="mpv"
+                      Click="OnMpvClick"
+                      Padding="6,2"
+                      MinHeight="0"
+                      Margin="2,1"
+                      VerticalAlignment="Center"
+                      ToolTip.Tip="Open this line in mpv at 130% volume and 0.5× speed, looping until that mpv window is closed. Pauses the player in this window." />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
       </DataGrid.Columns>
     </DataGrid>
     </DockPanel>
