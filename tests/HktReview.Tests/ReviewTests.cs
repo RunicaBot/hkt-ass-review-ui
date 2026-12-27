@@ -4455,25 +4455,15 @@ public class ReviewTests
         return lines.Skip(1).Select(line => line.Split('\t')).ToArray();
     }
 
-    private static string OverlapSampleTsv()
-    {
-        var upload = Path.Combine(
-            "/home/ubuntu/.cursor/projects/agent-repos-hkt-ass-review-ui/uploads",
-            "possible_overlaps_f26c.tsv");
-        if (File.Exists(upload))
-        {
-            return File.ReadAllText(upload);
-        }
+    private static string OverlapSampleTsv() =>
+        """
+        cue_start	cue_end	segment	text	ja_text	main_speaker	main_confidence	second_voice	change_from	change_to	change_time	conf	margin	sl	sr	n_cands	source_mode	cat
+        0:34:19.04	0:34:21.16	intro	and you all think those slip-ups are cute,	抜けてるところをね、可愛いと思ってくれる	unsure	unsure	Ishibashi Ibuki->Toyonaga Aki	Ishibashi Ibuki	Toyonaga Aki	0:34:19.92	0.518	0.160	0.537	0.518	1	bankonly	clean
+        0:34:19.04	0:34:21.16	intro	and you all think those slip-ups are cute,	抜けてるところをね、可愛いと思ってくれる	unsure	unsure	Ishibashi Ibuki->Toyonaga Aki	Ishibashi Ibuki	Toyonaga Aki	0:34:19.92	0.513	0.155	0.517	0.513	1	sameshow	clean
+        2:14:34.42	2:14:38.96	grad_ep	that B-san thing she always does, and	Bさんのあれがいつもやってるんですけど	Yanase Reia	medium	Toyonaga Aki	Yanase Reia	Toyonaga Aki	2:14:35.74	0.420	0.142	0.655	0.420	2	bankonly	other
+        2:14:34.42	2:14:38.96	grad_ep	that B-san thing she always does, and	Bさんのあれがいつもやってるんですけど	Yanase Reia	medium	Toyonaga Aki	Toyonaga Aki	Yanase Reia	2:14:37.11	0.448	0.172	0.448	0.607	1	sameshow	other
 
-        return """
-            cue_start	cue_end	segment	text	ja_text	main_speaker	main_confidence	second_voice	change_from	change_to	change_time	conf	margin	sl	sr	n_cands	source_mode	cat
-            0:34:19.04	0:34:21.16	intro	and you all think those slip-ups are cute,	抜けてるところをね、可愛いと思ってくれる	unsure	unsure	Ishibashi Ibuki->Toyonaga Aki	Ishibashi Ibuki	Toyonaga Aki	0:34:19.92	0.518	0.160	0.537	0.518	1	bankonly	clean
-            0:34:19.04	0:34:21.16	intro	and you all think those slip-ups are cute,	抜けてるところをね、可愛いと思ってくれる	unsure	unsure	Ishibashi Ibuki->Toyonaga Aki	Ishibashi Ibuki	Toyonaga Aki	0:34:19.92	0.513	0.155	0.517	0.513	1	sameshow	clean
-            2:14:34.42	2:14:38.96	grad_ep	that B-san thing she always does, and	Bさんのあれがいつもやってるんですけど	Yanase Reia	medium	Toyonaga Aki	Yanase Reia	Toyonaga Aki	2:14:35.74	0.420	0.142	0.655	0.420	2	bankonly	other
-            2:14:34.42	2:14:38.96	grad_ep	that B-san thing she always does, and	Bさんのあれがいつもやってるんですけど	Yanase Reia	medium	Toyonaga Aki	Toyonaga Aki	Yanase Reia	2:14:37.11	0.448	0.172	0.448	0.607	1	sameshow	other
-
-            """;
-    }
+        """;
 
     private static IReadOnlyList<OverlapRaw> OverlapReviewStoreRows()
     {
