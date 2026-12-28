@@ -2,7 +2,7 @@
 
 Native desktop app for reviewing Advanced SubStation Alpha (`.ass`) subtitles against a local video. It was built for HKT48 theater and LOD (live-on-demand) shows, and it works for any review pack that pairs an ASS file with a video.
 
-The original `.ass` file is never modified. Edits are stored as structured JSONL patch and decision logs under the pack's `review/` folder, then exported as a numbered zip bundle.
+This app is one step of the Japanese-to-English HKT48 subtitle workflow in [HKT48Subtitles](https://github.com/Runican/HKT48Subtitles). The original `.ass` file is never modified. Edits are stored as structured JSONL patch and decision logs under the pack's `review/` folder, then exported as a numbered zip bundle. Those `review/` logs and the zip are the handoff for that workflow.
 
 The window is Avalonia on .NET 11. Playback uses LibVLC. The file contract is [SPEC.md](SPEC.md).
 
@@ -10,10 +10,12 @@ The window is Avalonia on .NET 11. Playback uses LibVLC. The file contract is [S
 
 Open a show pack and a local video. The cue list and the player share the same timeline: there is no separate audio/video offset. Click a line to seek, then correct text, times, and speaker.
 
+In the [HKT48Subtitles](https://github.com/Runican/HKT48Subtitles) workflow, a review round applies the subtitle patch from this app to the next ASS version. Diarizer produced the optional speaker hints and later joins the speaker decisions.
+
 Two kinds of review notes stay separate:
 
-- **Line notes** are comments about the subtitle text or timing. They go into the subtitle patch. The UI labels them for **Subtitleist**, the downstream step that applies that patch to a working copy of the ASS. This app does not rewrite the ASS.
-- **Speaker notes** are comments about who is talking. They go onto the speaker decision. The UI labels them for **Diarizer**, the speaker-diarization step that produced optional hints and later joins those decisions.
+- **Line notes** are comments about the subtitle text or timing. They go into the subtitle patch. The UI labels them for **Subtitleist**, the downstream step in that workflow that applies that patch to a working copy of the ASS (`subs apply-review` on `review_decisions.jsonl`). This app does not rewrite the ASS.
+- **Speaker notes** are comments about who is talking. They go onto the speaker decision. The UI labels them for **Diarizer**, the speaker-diarization step in that workflow that produced optional hints and later joins those decisions.
 
 Optional speaker hints and overlap candidates can be loaded from the pack. Missing hints leave the rest of the UI available.
 
@@ -237,7 +239,7 @@ The time button seeks to the matching cue. **Play** on a detected change seeks t
 
 ### Save and export review
 
-**Save & export review** is the only export button. It flushes a held retime, then writes under `<show>/review/`:
+**Save & export review** is the only export button. It flushes a held retime, then writes under `<show>/review/`. Those files, and the numbered zip, are what the [HKT48Subtitles](https://github.com/Runican/HKT48Subtitles) review round consumes: Subtitleist applies `review_decisions.jsonl`, and Diarizer joins `speaker_decisions.jsonl`.
 
 | File | Role |
 | --- | --- |
@@ -358,6 +360,7 @@ SPEC.md                  file contract and UI behavior
 - [docs/review-export.md](docs/review-export.md) — `review_summary.json`, `review_lines.tsv`, and the zip
 - [docs/dotnet11-notes.md](docs/dotnet11-notes.md) — .NET 11 / C# 15 choices used by this repo
 - [samples/one-show](samples/one-show) — sample `show.json`, ASS, and hint files
+- [HKT48Subtitles](https://github.com/Runican/HKT48Subtitles) — Japanese-to-English HKT48 subtitle workflow that consumes this app's review exports
 
 HKT Loremaster glossary hints are out of this version. A later build may show them read-only. It will not write lore.
 
